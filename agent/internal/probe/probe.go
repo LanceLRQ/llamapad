@@ -190,7 +190,8 @@ func parseBlockDevices(raw, sysRoot string) []BlockDevice {
 		var appendRows func([]row, *bool)
 		appendRows = func(rows []row, media *bool) {
 			for _, r := range rows {
-				if r.Name == "" || filepath.Base(r.Name) != r.Name || r.Name == "." || r.Name == ".." {
+				if r.Name == "" || filepath.Base(r.Name) != r.Name || r.Name == "." || r.Name == ".." ||
+					strings.HasPrefix(r.Name, "loop") || strings.HasPrefix(r.Name, "ram") || strings.HasPrefix(r.Name, "zram") {
 					continue
 				}
 				size, _ := strconv.ParseInt(strings.Trim(string(r.Size), `"`), 10, 64)
@@ -212,6 +213,9 @@ func parseBlockDevices(raw, sysRoot string) []BlockDevice {
 		entries, _ := os.ReadDir(sysRoot)
 		for _, entry := range entries {
 			name := entry.Name()
+			if strings.HasPrefix(name, "loop") || strings.HasPrefix(name, "ram") || strings.HasPrefix(name, "zram") {
+				continue
+			}
 			sectors := firstNumber(readText(filepath.Join(sysRoot, name, "size")))
 			devices = append(devices, BlockDevice{
 				Name: name, SizeBytes: sectors * 512, Rotational: blockRotation(sysRoot, name),

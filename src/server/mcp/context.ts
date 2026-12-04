@@ -52,10 +52,18 @@ export function maskTokens(text: string): string {
     .replace(/\bBearer\s+[^\s,"']+/gi, "Bearer [redacted]");
 }
 
+const shellAuthEnums = new Set(["approved", "auto_full_access", "auto_readonly", "auto_lease"]);
+
 /** MCP responses may be copied into AI conversations. Keep configuration shape without known credentials. */
 export function mcpJson(data: unknown): string {
   return JSON.stringify(data, (key, value: unknown) => {
-    if (value != null && secretFields.has(key.replace(/[_-]/g, "").toLowerCase())) return "[redacted]";
+    const normalizedKey = key.replace(/[_-]/g, "").toLowerCase();
+    if (value != null && secretFields.has(normalizedKey)) {
+      if (normalizedKey === "authorization" && typeof value === "string" && shellAuthEnums.has(value)) {
+        return value;
+      }
+      return "[redacted]";
+    }
     if (key === "env" && Array.isArray(value)) {
       return value.map((entry) => typeof entry === "string" ? `${entry.split("=", 1)[0]}=[redacted]` : entry);
     }
