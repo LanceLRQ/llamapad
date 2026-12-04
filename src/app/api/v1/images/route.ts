@@ -55,7 +55,7 @@ function dockerErrorStatus(error: unknown): number {
 }
 
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const currentImage = createModelRepo(getDb()).getDefaultConfig().docker.image;
@@ -91,7 +91,7 @@ const deleteBodySchema = z.strictObject({
 });
 
 export async function DELETE(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const body = await req.json().catch(() => null);

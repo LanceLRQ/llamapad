@@ -1,12 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import { Check, Copy, Eye, EyeOff, KeyRound, KeySquare, Loader2, ShieldBan, X } from "lucide-react";
 
+import { ALL_SCOPES, SCOPE_PRESETS, type Scope } from "@/core/scopes";
+import type { ApiTokenRow } from "@/server/auth";
 import { cn } from "@/lib/utils";
 import { copyTextToClipboard } from "@/lib/clipboard";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -20,6 +23,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -47,36 +51,22 @@ import { apiFetch } from "@/lib/api";
  *   （见 server/auth.ts 的 syncAdminPasswordFromEnv），这里只放说明
  */
 
-/** 一行 token（与 GET /api/v1/auth/tokens 响应及 server/auth.ts 的 ApiTokenRow 同构，客户端不引 server 模块） */
-export interface ApiTokenEntry {
-  id: number;
-  name: string | null;
-  createdAt: string;
-  tail: string;
-  /** 是否可查看明文。token_tail 是 v4 就加的列，v4~v17 之间签发的行 tail 非空但没有
-   *  明文，能不能查看只能看这个字段，不能靠 tail 是否为空来判定（那样会把这批行误判
-   *  成可查看，点开眼睛必 404）。 */
-  hasPlain: boolean;
-}
+const TOKEN_EXPIRY_DAYS = [0, 7, 30, 90, 365] as const;
 
-/** createdAt → 本地化日期时间（与命名空间区块同款格式） */
-function formatCreatedAt(iso: string): string {
-  return new Date(iso).toLocaleString("sv-SE", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-}
-
-export function AccountSection({ initialTokens }: { initialTokens: ApiTokenEntry[] }) {
+export function AccountSection({ initialTokens, tokensAsOf }: { initialTokens: ApiTokenRow[]; tokensAsOf: number }) {
   const t = useTranslations("pages.settings");
+  const format = useFormatter();
   const router = useRouter();
+  const formId = useId();
+  const expiryOptions = TOKEN_EXPIRY_DAYS.map((days) => ({
+    value: days,
+    label: days === 0 ? t("tokenNeverExpires") : t("tokenExpiryDays", { days }),
+  }));
 
   // 签发
   const [draftName, setDraftName] = useState("");
+  const [draftScopes, setDraftScopes] = useState<Scope[]>([...SCOPE_PRESETS.readonly]);
+  const [draftExpiresInDays, setDraftExpiresInDays] = useState<number>(0);
   /** 是否保存明文：默认不勾选（安全默认，与 route 侧缺省一致） */
   const [draftStorePlain, setDraftStorePlain] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -89,7 +79,7 @@ export function AccountSection({ initialTokens }: { initialTokens: ApiTokenEntry
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
 
   // 吊销
-  const [revoking, setRevoking] = useState<ApiTokenEntry | null>(null);
+  const [revoking, setRevoking] = useState<ApiTokenRow | null>(null);
   const [revokeBusy, setRevokeBusy] = useState(false);
   const [revokeError, setRevokeError] = useState<string | null>(null);
 
@@ -99,6 +89,12 @@ export function AccountSection({ initialTokens }: { initialTokens: ApiTokenEntry
   const [revealingIds, setRevealingIds] = useState<Set<number>>(new Set());
   const [rowError, setRowError] = useState<Record<number, string>>({});
   const [rowCopyState, setRowCopyState] = useState<Record<number, "copied" | "failed">>({});
+
+  function formatTokenDate(iso: string): string {
+    return format.dateTime(new Date(iso), {
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
+    });
+  }
 
   /** 取某行明文：命中缓存直接返回，否则 GET 取回并缓存；失败就地记录该行错误，不弹全局报错。
    *  每次调用先清掉该行旧的 error——不清的话，切到别的行再切回来时上一次失败的提示还挂着，
@@ -125,7 +121,7 @@ export function AccountSection({ initialTokens }: { initialTokens: ApiTokenEntry
     return data.token;
   }
 
-  async function onToggleReveal(entry: ApiTokenEntry) {
+  async function onToggleReveal(entry: ApiTokenRow) {
     if (!entry.hasPlain || revealingIds.has(entry.id)) return;
     if (visibleIds.has(entry.id)) {
       // 已展开：收起不需要重新取值，缓存留着供下次直接展开
@@ -148,7 +144,7 @@ export function AccountSection({ initialTokens }: { initialTokens: ApiTokenEntry
     }
   }
 
-  async function onCopyRow(entry: ApiTokenEntry) {
+  async function onCopyRow(entry: ApiTokenRow) {
     if (!entry.hasPlain) return;
     const token = await revealToken(entry.id);
     if (token === null) {
@@ -160,7 +156,7 @@ export function AccountSection({ initialTokens }: { initialTokens: ApiTokenEntry
   }
 
   async function onCreate() {
-    if (creating) return;
+    if (creating || draftScopes.length === 0) return;
     setCreating(true);
     setCreateError(null);
     const res = await apiFetch("/api/v1/auth/tokens", {
@@ -169,6 +165,8 @@ export function AccountSection({ initialTokens }: { initialTokens: ApiTokenEntry
       body: JSON.stringify({
         name: draftName.trim() === "" ? null : draftName.trim(),
         storePlain: draftStorePlain,
+        scopes: draftScopes,
+        expiresInDays: draftExpiresInDays || null,
       }),
     }).catch(() => null);
     setCreating(false);
@@ -186,6 +184,8 @@ export function AccountSection({ initialTokens }: { initialTokens: ApiTokenEntry
     setFreshTokenStorePlain(draftStorePlain);
     setCopyState("idle");
     setDraftName("");
+    setDraftScopes([...SCOPE_PRESETS.readonly]);
+    setDraftExpiresInDays(0);
     router.refresh();
   }
 
@@ -291,20 +291,24 @@ export function AccountSection({ initialTokens }: { initialTokens: ApiTokenEntry
                 <TableRow>
                   <TableHead>{t("tokenColName")}</TableHead>
                   <TableHead className="w-[220px]">{t("tokenColSecret")}</TableHead>
+                  <TableHead>{t("tokenColScopes")}</TableHead>
                   <TableHead className="w-[150px]">{t("tokenColCreated")}</TableHead>
+                  <TableHead>{t("tokenColExpires")}</TableHead>
+                  <TableHead>{t("tokenColLastUsed")}</TableHead>
                   <TableHead className="w-[90px]" />
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {initialTokens.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={4} className="py-4 text-center text-xs text-muted-foreground">
+                    <TableCell colSpan={7} className="py-4 text-center text-xs text-muted-foreground">
                       {t("tokenEmpty")}
                     </TableCell>
                   </TableRow>
                 )}
-                {initialTokens.map((entry) => (
-                  <TableRow key={entry.id}>
+                {initialTokens.map((entry) => {
+                  const expired = entry.expiresAt !== null && Date.parse(entry.expiresAt) <= tokensAsOf;
+                  return <TableRow key={entry.id}>
                     <TableCell className="font-mono text-[13px] font-semibold">
                       {entry.name ?? <span className="text-muted-foreground">{t("tokenUnnamed")}</span>}
                     </TableCell>
@@ -363,8 +367,32 @@ export function AccountSection({ initialTokens }: { initialTokens: ApiTokenEntry
                         <p className="text-xs text-destructive">{rowError[entry.id]}</p>
                       )}
                     </TableCell>
+                    <TableCell className="min-w-40 whitespace-normal">
+                      <div className="flex flex-wrap gap-1">
+                        {entry.scopes.map((scope) => (
+                          <Badge key={scope} variant={scope === "shell" ? "destructive" : "secondary"}>
+                            {t(`tokenScopes.${scope}`)}
+                          </Badge>
+                        ))}
+                      </div>
+                    </TableCell>
                     <TableCell className="font-mono text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-                      {formatCreatedAt(entry.createdAt)}
+                      <time dateTime={entry.createdAt}>{formatTokenDate(entry.createdAt)}</time>
+                    </TableCell>
+                    <TableCell className={cn("text-xs", expired ? "text-destructive" : "text-muted-foreground")}>
+                      {entry.expiresAt === null ? t("tokenNeverExpires") : (
+                        <time dateTime={entry.expiresAt} className="font-mono tabular-nums">
+                          {formatTokenDate(entry.expiresAt)}
+                        </time>
+                      )}
+                      {expired && <span className="mt-0.5 block font-medium">{t("tokenExpired")}</span>}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {entry.lastUsedAt === null ? t("tokenNeverUsed") : (
+                        <time dateTime={entry.lastUsedAt} className="font-mono tabular-nums">
+                          {formatTokenDate(entry.lastUsedAt)}
+                        </time>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Button
@@ -380,43 +408,103 @@ export function AccountSection({ initialTokens }: { initialTokens: ApiTokenEntry
                         {t("tokenRevoke")}
                       </Button>
                     </TableCell>
-                  </TableRow>
-                ))}
+                  </TableRow>;
+                })}
               </TableBody>
             </Table>
           </div>
 
-          <div className="flex flex-col gap-1.5">
-            <div className="flex max-w-md items-center gap-2">
-              <Input
-                className="font-mono"
-                placeholder={t("tokenCreatePlaceholder")}
-                value={draftName}
-                onChange={(e) => setDraftName(e.target.value)}
-                aria-invalid={createError !== null}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") onCreate();
-                }}
-              />
-              <Button size="sm" disabled={creating} onClick={onCreate}>
-                {creating ? <Loader2 className="size-3.5 animate-spin" /> : <KeySquare className="size-3.5" />}
-                {creating ? t("tokenCreating") : t("tokenCreate")}
-              </Button>
+          <form className="flex flex-col gap-3" onSubmit={(event) => {
+            event.preventDefault();
+            void onCreate();
+          }}>
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="flex min-w-48 max-w-72 flex-1 flex-col gap-1.5">
+                <label htmlFor={`${formId}-name`} className="text-xs font-medium">{t("tokenColName")}</label>
+                <Input
+                  id={`${formId}-name`}
+                  className="font-mono"
+                  placeholder={t("tokenCreatePlaceholder")}
+                  value={draftName}
+                  onChange={(e) => setDraftName(e.target.value)}
+                  disabled={creating}
+                  aria-invalid={createError !== null}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor={`${formId}-expiry`} className="text-xs font-medium">{t("tokenExpiryLabel")}</label>
+                <Select
+                  items={expiryOptions}
+                  value={draftExpiresInDays}
+                  onValueChange={(days) => setDraftExpiresInDays(days ?? 0)}
+                  disabled={creating}
+                >
+                  <SelectTrigger id={`${formId}-expiry`} className="min-w-28">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {expiryOptions.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
+            <fieldset disabled={creating} className="min-w-0">
+              <legend className="mb-2 text-xs font-medium">{t("tokenColScopes")}</legend>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(SCOPE_PRESETS).map(([preset, scopes]) => {
+                  const selected = draftScopes.length === scopes.length && scopes.every((scope) => draftScopes.includes(scope));
+                  return (
+                    <Button
+                      key={preset}
+                      type="button"
+                      size="xs"
+                      variant={selected ? "secondary" : "outline"}
+                      aria-pressed={selected}
+                      onClick={() => setDraftScopes([...scopes])}
+                    >
+                      {t(`tokenScopePresets.${preset}`)}
+                    </Button>
+                  );
+                })}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1.5">
+                {ALL_SCOPES.map((scope) => (
+                  <label key={scope} className="flex items-center gap-1.5 py-1 text-xs">
+                    <Checkbox
+                      checked={draftScopes.includes(scope)}
+                      aria-labelledby={`${formId}-${scope}`}
+                      aria-describedby={scope === "shell" ? `${formId}-shell-hint` : undefined}
+                      onCheckedChange={(checked) => setDraftScopes((prev) =>
+                        checked ? [...prev, scope] : prev.filter((value) => value !== scope),
+                      )}
+                    />
+                    <span id={`${formId}-${scope}`}>{t(`tokenScopes.${scope}`)}</span>
+                  </label>
+                ))}
+              </div>
+              <p id={`${formId}-shell-hint`} className="mt-1 text-xs text-destructive">{t("tokenShellRisk")}</p>
+            </fieldset>
             {/* 默认不勾选（安全默认）：勾选后明文才会一并入库，换取之后能在列表里反复查看/复制 */}
             <label className="flex max-w-md items-start gap-1.5 text-xs text-muted-foreground">
               <Checkbox
                 className="mt-0.5"
                 checked={draftStorePlain}
                 onCheckedChange={(checked) => setDraftStorePlain(checked === true)}
+                disabled={creating}
               />
               <span className="flex flex-col gap-0.5">
                 <span>{t("tokenStorePlainLabel")}</span>
                 <span>{t("tokenStorePlainRisk")}</span>
               </span>
             </label>
-            {createError && <p className="text-xs text-destructive">{createError}</p>}
-          </div>
+            {createError && <p role="alert" className="text-xs text-destructive">{createError}</p>}
+            <div>
+              <Button type="submit" size="sm" disabled={creating || draftScopes.length === 0}>
+                {creating ? <Loader2 className="size-3.5 animate-spin" /> : <KeySquare className="size-3.5" />}
+                {creating ? t("tokenCreating") : t("tokenCreate")}
+              </Button>
+            </div>
+          </form>
         </div>
 
         {/* 管理员密码：只读说明 */}

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type Database from "better-sqlite3";
@@ -8,6 +8,7 @@ import { parseGguf } from "@/core/gguf";
 import { buildGguf } from "@/core/gguf.testkit";
 import { openDb, runMigrations } from "./db";
 import { fileReader, getGgufMeta } from "./ggufMeta";
+import { MIGRATIONS } from "./migrations";
 
 /**
  * getGgufMeta 测试（真实文件系统 + 内存 sqlite，不 mock fs——对齐 fsScanner.test.ts 惯例）
@@ -30,6 +31,30 @@ function makeDb(): Database.Database {
 }
 
 describe("getGgufMeta", () => {
+  it("重新解析 v25 缓存，并保留可空的模型结构字段", async () => {
+    const abs = path.join(dir, "model.gguf");
+    writeFileSync(abs, buildGguf([
+      ["general.architecture", { t: 8, v: "qwen2" }],
+      ["qwen2.embedding_length", { t: 4, v: 4096 }],
+      ["qwen2.attention.head_count_kv", { t: 4, v: 8 }],
+    ]));
+    const db = openDb(":memory:");
+    db.exec(MIGRATIONS.slice(0, 25).join("\n"));
+    db.pragma("user_version = 25");
+    const { size, mtimeMs } = statSync(abs);
+    db.prepare("INSERT INTO gguf_meta(path, size, mtime, parsed_at, is_lora_adapter) VALUES (?, ?, ?, 0, 0)")
+      .run(abs, size, Math.trunc(mtimeMs));
+    expect(await getGgufMeta(db, abs)).toMatchObject({ embeddingLength: 4096, headCountKv: 8 });
+    runMigrations(db);
+    expect(db.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
+    expect(db.prepare("SELECT path FROM gguf_meta").all()).toEqual([]);
+    expect(await getGgufMeta(db, abs)).toMatchObject({ embeddingLength: 4096, headCountKv: 8, expertCount: null });
+    expect(db.prepare("SELECT embedding_length, head_count_kv, expert_count FROM gguf_meta").get())
+      .toEqual({ embedding_length: 4096, head_count_kv: 8, expert_count: null });
+    expect(await getGgufMeta(db, abs)).toMatchObject({ embeddingLength: 4096, headCountKv: 8, expertCount: null });
+    db.close();
+  });
+
   it("从 GGUF 元数据识别 LoRA，并更新旧版缓存", async () => {
     const abs = path.join(dir, "style.gguf");
     writeFileSync(abs, buildGguf([

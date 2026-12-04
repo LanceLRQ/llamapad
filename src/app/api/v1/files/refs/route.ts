@@ -25,7 +25,7 @@ export const dynamic = "force-dynamic";
  * path 缺失 / 非法（含 .. / 绝对路径 / 逃逸 models 根）→ 400。
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const relPath = new URL(req.url).searchParams.get("path");

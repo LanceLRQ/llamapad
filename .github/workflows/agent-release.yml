@@ -1,0 +1,74 @@
+name: Host Agent Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: agent
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GOPROXY: 'off'
+      GOSUMDB: 'off'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: agent/go.mod
+          cache: false
+
+      - name: 检查发布版本
+        run: test "${GITHUB_REF_NAME#v}" = "$(node -p 'require("../package.json").version')"
+
+      - run: go test -v ./...
+
+      - name: 构建静态二进制并生成校验和
+        run: |
+          dist="$RUNNER_TEMP/llamapad-agent"
+          mkdir -p "$dist"
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -buildvcs=false \
+              -ldflags "-s -w -X main.version=${GITHUB_REF_NAME#v}" \
+              -o "$dist/llamapad-agent-linux-$arch" ./cmd/llamapad-agent
+          done
+          cd "$dist"
+          sha256sum llamapad-agent-linux-amd64 llamapad-agent-linux-arm64 > SHA256SUMS
+
+      - name: 上传 GitHub Release 资产
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dist="$RUNNER_TEMP/llamapad-agent"
+          assets=("$dist/llamapad-agent-linux-amd64" "$dist/llamapad-agent-linux-arm64" "$dist/SHA256SUMS")
+          if existing=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' 2>/dev/null); then
+            missing=()
+            for asset in "${assets[@]}"; do
+              name="${asset##*/}"
+              if grep -qxF "$name" <<<"$existing"; then
+                gh release download "$GITHUB_REF_NAME" --pattern "$name" --output - | cmp - "$asset"
+              else
+                missing+=("$asset")
+              fi
+            done
+            if ((${#missing[@]})); then
+              gh release upload "$GITHUB_REF_NAME" "${missing[@]}"
+            fi
+          else
+            flags=(--verify-tag --generate-notes)
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" "${flags[@]}"
+          fi

@@ -144,7 +144,7 @@ function requestTooLarge(req: Request): Response {
 
 /** 全方法统一的转发 handler（下方按 HTTP 动词导出） */
 async function proxy(req: Request, ctx: { params: Promise<{ path?: string[] }> }): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const db = getDb();

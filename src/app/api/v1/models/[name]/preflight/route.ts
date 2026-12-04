@@ -1,12 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/server/auth";
 import { getDb } from "@/server/db";
-import { getMetricsCollector, getRunsRepo } from "@/server/locators";
-import { sumGpuTotals } from "@/server/metrics/latest";
+import { getModelPreflight } from "@/server/preflight";
 import { createModelRepo } from "@/server/repo/models";
-import { judgePreflight } from "@/server/runs";
 import { mergeConfig } from "@/core/config";
-import { visibleDevices } from "@/lib/gpu-visibility";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,7 +25,7 @@ export async function GET(
   req: Request,
   ctx: { params: Promise<{ name: string }> },
 ): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const { name } = await ctx.params;
@@ -38,20 +35,6 @@ export async function GET(
     return NextResponse.json({ error: `模型不存在: ${name}` }, { status: 404 });
   }
 
-  const repo = getRunsRepo();
-  // 按该模型实际可见的卡求和，而非全机聚合：模型配了 device=0 时，另一张卡的
-  // 空闲显存它根本用不上，算进来会让判定虚高（多卡支持批次，设计 §4.2）
   const gpu = mergeConfig(modelRepo.getDefaultConfig(), model.overrides ?? {}).docker.gpu;
-  const totals = sumGpuTotals(visibleDevices(getMetricsCollector().nvidiaDevices(), gpu));
-  const freeMib = totals !== null ? totals.memTotalMib - totals.memUsedMib : null;
-  const totalMib = totals?.memTotalMib ?? null;
-  const peakNetMib = repo.peakNetMibFor(name);
-
-  return NextResponse.json({
-    verdict: judgePreflight(freeMib, peakNetMib),
-    freeMib,
-    totalMib,
-    peakNetMib,
-    runCount: repo.countRunsFor(name),
-  });
+  return NextResponse.json(getModelPreflight(name, gpu));
 }

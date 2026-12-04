@@ -21,7 +21,7 @@ export const dynamic = "force-dynamic";
  *   客户端按 message 行内展示（与 hf/repos/:id/files 的 502 约定一致）
  */
 export async function POST(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const opts = await resolveHfOptions();

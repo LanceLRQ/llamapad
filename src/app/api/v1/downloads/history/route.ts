@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
  * 不受影响。返回两处删除计数供 toast 反馈。
  */
 export async function DELETE(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const { tasks, history } = getDownloadManager().clearFinished();

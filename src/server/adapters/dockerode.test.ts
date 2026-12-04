@@ -510,6 +510,65 @@ function hooksTestSpec(): ContainerSpec {
   };
 }
 
+describe("runOneShot", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("提前订阅退出并分流读取 stdout 和 stderr，容器只读挂载模型库", async () => {
+    const attached = new PassThrough();
+    const wait = new PassThrough();
+    const fake = {
+      id: "bench-test",
+      attach: vi.fn(async () => attached),
+      modem: {
+        dial: vi.fn((_options, callback: (error: null, stream: PassThrough) => void) => callback(null, wait)),
+      },
+      start: vi.fn(async () => {
+        for (const [channel, value] of [[1, '[]'], [2, "diagnostic"]] as const) {
+          const header = Buffer.alloc(8);
+          header[0] = channel;
+          header.writeUInt32BE(value.length, 4);
+          attached.write(Buffer.concat([header, Buffer.from(value)]));
+        }
+        attached.end();
+        wait.end('{"StatusCode":0}');
+      }),
+      remove: vi.fn(async () => undefined),
+    };
+    const create = vi.spyOn(Docker.prototype, "createContainer").mockResolvedValue(fake as unknown as dockerode.Container);
+    expect(await createDockerodeAdapter().runOneShot({
+      image: "test:bench", gpu: "none", modelsHostPath: "/srv/models", args: ["-o", "json"], timeoutMs: 500,
+    })).toEqual({ exitCode: 0, stdout: "[]", stderr: "diagnostic", timedOut: false });
+    expect(create.mock.calls[0]?.[0]).toMatchObject({
+      Entrypoint: ["llama-bench"],
+      HostConfig: {
+        AutoRemove: true, NetworkMode: "none",
+        Mounts: [{ Type: "bind", Source: "/srv/models", Target: "/models", ReadOnly: true }],
+      },
+    });
+    expect(fake.attach.mock.invocationCallOrder[0]).toBeLessThan(fake.start.mock.invocationCallOrder[0]);
+    expect(fake.modem.dial.mock.invocationCallOrder[0]).toBeLessThan(fake.start.mock.invocationCallOrder[0]);
+    expect(fake.remove).not.toHaveBeenCalled();
+  });
+
+  it("超时强制移除容器", async () => {
+    const fake = {
+      id: "bench-test",
+      attach: async () => new PassThrough(),
+      modem: {
+        dial: (_options: unknown, callback: (error: null, stream: PassThrough) => void) =>
+          callback(null, new PassThrough()),
+      },
+      start: async () => undefined,
+      remove: vi.fn(async () => undefined),
+    };
+    vi.spyOn(Docker.prototype, "createContainer").mockResolvedValue(fake as unknown as dockerode.Container);
+    expect(await createDockerodeAdapter().runOneShot({
+      image: "test:bench", gpu: "all", modelsHostPath: "/srv/models", args: ["-o", "json"], timeoutMs: 30,
+    })).toMatchObject({ exitCode: 137, timedOut: true });
+    expect(fake.remove).toHaveBeenCalledWith({ force: true });
+  });
+});
+
 describe("start()：hooks.onStage 启动阶段回调（启动中状态上报，fake container）", () => {
   afterEach(() => {
     vi.restoreAllMocks();

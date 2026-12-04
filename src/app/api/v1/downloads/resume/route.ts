@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
  * 队列正常运行时调用是安全的 no-op（kick 见 active 非空即返回）。
  */
 export async function POST(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   getDownloadManager().resumeQueue();

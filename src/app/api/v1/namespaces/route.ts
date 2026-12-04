@@ -31,14 +31,14 @@ function errorResponse(error: NamespaceError): NextResponse {
 }
 
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   return NextResponse.json({ namespaces: getNamespaceService().listOverview() });
 }
 
 export async function POST(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const body = await req.json().catch(() => null);

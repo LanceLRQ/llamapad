@@ -22,7 +22,7 @@ export const dynamic = "force-dynamic";
 const probeBodySchema = z.strictObject({ repo: z.string().min(1) });
 
 export async function POST(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const parsed = probeBodySchema.safeParse(await req.json().catch(() => null));

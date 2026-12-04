@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { defaultConfigSchema } from "@/core/schemas";
+import { defaultConfigSchema, type DefaultConfig } from "@/core/schemas";
 import { requireAuth } from "@/server/auth";
+import { assertContainerConfigWrite, ContainerConfigWriteError } from "@/server/containerGuard";
 import { getDb } from "@/server/db";
 import { createModelRepo } from "@/server/repo/models";
 import { AUTO_SNAPSHOT_KEY, maybeAutoSnapshot } from "@/server/snapshot";
@@ -33,8 +34,8 @@ function boolFlagWriter(value: unknown): string {
   throw new Error("value 必须是 \"0\" 或 \"1\"");
 }
 
-/** 各键的 value 校验器：通过返回归一化存储值，否则抛带原因的 Error */
-const KEY_WRITERS: Record<string, (value: unknown) => string> = {
+/** 各键的 value 校验器：通过返回校验后的值，否则抛带原因的 Error */
+const KEY_WRITERS: Record<string, (value: unknown) => string | DefaultConfig> = {
   auto_snapshot: boolFlagWriter,
   onboarding_playground_seen: boolFlagWriter,
   // 档案详情页落地视图（HF README 视图）："1"/未设置 = 落 README，"0" = 落文件列表。
@@ -55,20 +56,22 @@ const KEY_WRITERS: Record<string, (value: unknown) => string> = {
         .join("; ");
       throw new Error(`default_config 校验失败: ${detail}`);
     }
-    return JSON.stringify(parsed.data);
+    return parsed.data;
   },
 };
+
+const READABLE_KEYS = new Set(Object.keys(KEY_WRITERS));
 
 export async function PUT(
   req: Request,
   ctx: { params: Promise<{ key: string }> },
 ): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const db = getDb();
+  const auth = await requireAuth(req, db, { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const { key } = await ctx.params;
-  const writer = KEY_WRITERS[key];
-  if (writer === undefined) {
+  if (!READABLE_KEYS.has(key)) {
     return NextResponse.json(
       { error: `不支持的设置键: ${key}（可写：${Object.keys(KEY_WRITERS).join("、")}）` },
       { status: 400 },
@@ -76,18 +79,25 @@ export async function PUT(
   }
 
   const body = (await req.json().catch(() => null)) as { value?: unknown } | null;
-  if (body === null || !("value" in body)) {
+  if (body === null || typeof body !== "object" || !("value" in body)) {
     return NextResponse.json({ error: "body 必须是 { value }" }, { status: 400 });
   }
 
   let stored: string;
   try {
-    stored = writer(body.value);
+    const value = KEY_WRITERS[key](body.value);
+    if (typeof value === "string") {
+      stored = value;
+    } else {
+      assertContainerConfigWrite(auth.scopes, createModelRepo(db).getDefaultConfig().docker, value.docker);
+      stored = JSON.stringify(value);
+    }
   } catch (error) {
+    if (error instanceof ContainerConfigWriteError) return error.response;
     return NextResponse.json({ error: (error as Error).message }, { status: 400 });
   }
 
-  getDb()
+  db
     .prepare(
       `INSERT INTO settings(key, value) VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
@@ -95,7 +105,7 @@ export async function PUT(
     .run(key, stored);
 
   // default_config 属于配置变更点：写入后同步快照（开关本身不触发）
-  if (key === "default_config") maybeAutoSnapshot(getDb());
+  if (key === "default_config") maybeAutoSnapshot(db);
 
   return NextResponse.json({ ok: true, key, value: stored });
 }
@@ -112,10 +122,13 @@ export async function GET(
   req: Request,
   ctx: { params: Promise<{ key: string }> },
 ): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const { key } = await ctx.params;
+  if (!READABLE_KEYS.has(key)) {
+    return NextResponse.json({ error: `不支持的设置键: ${key}` }, { status: 400 });
+  }
   const row = getDb()
     .prepare("SELECT value FROM settings WHERE key = ?")
     .get(key) as { value: string } | undefined;

@@ -25,7 +25,7 @@ export const dynamic = "force-dynamic";
  * quant_label/mark 皆为 null，那不是"有备注"）。
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const db = getDb();

@@ -15,7 +15,7 @@ const LOCALE_TTL_SEC = 365 * 24 * 60 * 60;
  * 与 settings 表记忆值（未记录为 null）。主要用于联调 / 自检。
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const cookieHeader = req.headers.get("cookie") ?? "";
@@ -36,7 +36,7 @@ export async function GET(req: Request): Promise<Response> {
  * （面板级记忆）。前端随后 router.refresh() 以新 locale 重渲染服务端组件。
  */
 export async function POST(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const body = (await req.json().catch(() => null)) as { locale?: unknown } | null;

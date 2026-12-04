@@ -23,7 +23,18 @@ interface CacheRow {
   nextn_predict_layers: number | null;
   split_tensors_total: number | null;
   is_lora_adapter: number | null;
+  embedding_length: number | null;
+  head_count: number | null;
+  head_count_kv: number | null;
+  key_length: number | null;
+  value_length: number | null;
+  expert_count: number | null;
+  expert_used_count: number | null;
 }
+
+const STRUCTURE_COLUMNS = [
+  "embedding_length", "head_count", "head_count_kv", "key_length", "value_length", "expert_count", "expert_used_count",
+] as const satisfies readonly (keyof CacheRow)[];
 
 /** 缓存行 → GgufMeta：version/truncated 不参与展示与越界判断，缓存表不保留，回填占位值仅为类型对齐 */
 function toMeta(row: CacheRow): GgufMeta {
@@ -36,6 +47,13 @@ function toMeta(row: CacheRow): GgufMeta {
     nextnPredictLayers: row.nextn_predict_layers,
     isLoraAdapter: row.is_lora_adapter === 1,
     contextLength: row.context_length,
+    embeddingLength: row.embedding_length,
+    headCount: row.head_count,
+    headCountKv: row.head_count_kv,
+    keyLength: row.key_length,
+    valueLength: row.value_length,
+    expertCount: row.expert_count,
+    expertUsedCount: row.expert_used_count,
     fileType: row.file_type,
     chatTemplate: row.chat_template,
     truncated: false,
@@ -92,7 +110,9 @@ function isEnoent(error: unknown): boolean {
  * 文件不存在或不是合法 GGUF（magic 不匹配）一律返回 null，不抛——
  * 编辑页据此整段不渲染元数据信息，不能因为一个损坏文件挂掉整页。
  */
-export async function getGgufMeta(db: Database.Database, absPath: string): Promise<GgufMeta | null> {
+export async function getGgufMeta(
+  db: Database.Database, absPath: string, { writeCache = true } = {},
+): Promise<GgufMeta | null> {
   let stats;
   try {
     stats = await stat(absPath);
@@ -102,13 +122,10 @@ export async function getGgufMeta(db: Database.Database, absPath: string): Promi
   }
   const mtime = Math.trunc(stats.mtimeMs);
 
-  const cached = db
-    .prepare(
-      "SELECT size, mtime, arch, block_count, context_length, file_type, chat_template, tensor_count, " +
-        "nextn_predict_layers, split_tensors_total, is_lora_adapter FROM gguf_meta WHERE path = ?",
-    )
-    .get(absPath) as CacheRow | undefined;
-  if (cached && cached.is_lora_adapter !== null && cached.size === stats.size && cached.mtime === mtime) {
+  const lookup = db.prepare("SELECT * FROM gguf_meta WHERE path = ?");
+  const cached = lookup.get(absPath) as CacheRow | undefined;
+  if (cached && cached.is_lora_adapter != null && cached.size === stats.size && cached.mtime === mtime &&
+      STRUCTURE_COLUMNS.every((column) => cached[column] !== undefined)) {
     return toMeta(cached);
   }
 
@@ -124,13 +141,20 @@ export async function getGgufMeta(db: Database.Database, absPath: string): Promi
     await fh?.close();
   }
 
+  if (!writeCache) return meta;
+  // 旧 schema 仍可读取模型，待 v26 重建缓存后再落库。NULL 是合法的已解析值。
+  const columns = lookup.columns().map(({ name }) => name);
+  if (!STRUCTURE_COLUMNS.every((column) => columns.includes(column))) return meta;
+
   db.prepare(
     `INSERT INTO gguf_meta(
        path, size, mtime, arch, block_count, context_length, file_type, chat_template,
-       tensor_count, nextn_predict_layers, split_tensors_total, is_lora_adapter, parsed_at)
+       tensor_count, nextn_predict_layers, split_tensors_total, is_lora_adapter, parsed_at,
+       embedding_length, head_count, head_count_kv, key_length, value_length, expert_count, expert_used_count)
      VALUES (
        @path, @size, @mtime, @arch, @blockCount, @contextLength, @fileType, @chatTemplate,
-       @tensorCount, @nextnPredictLayers, @splitTensorsTotal, @isLoraAdapter, @parsedAt)
+       @tensorCount, @nextnPredictLayers, @splitTensorsTotal, @isLoraAdapter, @parsedAt,
+       @embeddingLength, @headCount, @headCountKv, @keyLength, @valueLength, @expertCount, @expertUsedCount)
      ON CONFLICT(path) DO UPDATE SET
        size = excluded.size,
        mtime = excluded.mtime,
@@ -143,6 +167,13 @@ export async function getGgufMeta(db: Database.Database, absPath: string): Promi
        nextn_predict_layers = excluded.nextn_predict_layers,
        split_tensors_total = excluded.split_tensors_total,
        is_lora_adapter = excluded.is_lora_adapter,
+       embedding_length = excluded.embedding_length,
+       head_count = excluded.head_count,
+       head_count_kv = excluded.head_count_kv,
+       key_length = excluded.key_length,
+       value_length = excluded.value_length,
+       expert_count = excluded.expert_count,
+       expert_used_count = excluded.expert_used_count,
        parsed_at = excluded.parsed_at`,
   ).run({
     path: absPath,
@@ -151,6 +182,13 @@ export async function getGgufMeta(db: Database.Database, absPath: string): Promi
     arch: meta.architecture,
     blockCount: meta.blockCount,
     contextLength: meta.contextLength,
+    embeddingLength: meta.embeddingLength,
+    headCount: meta.headCount,
+    headCountKv: meta.headCountKv,
+    keyLength: meta.keyLength,
+    valueLength: meta.valueLength,
+    expertCount: meta.expertCount,
+    expertUsedCount: meta.expertUsedCount,
     fileType: meta.fileType,
     chatTemplate: meta.chatTemplate,
     tensorCount: meta.tensorCount,

@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
  * （见 GET /api/v1/runtime/status 的 models）加上 `isDefault`、`upstreamBase`、`params`。
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
   return NextResponse.json(await buildRelayOverview(getDb(), getRuntimeService(), getUpstreamMonitor()));
 }

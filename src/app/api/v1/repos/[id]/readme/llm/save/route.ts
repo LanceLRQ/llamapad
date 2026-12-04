@@ -27,7 +27,7 @@ const bodySchema = z.object({
  * 落库路径只有这一条和 runExtract 里的首次落库，两条都过回证。
  */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const id = Number((await ctx.params).id);

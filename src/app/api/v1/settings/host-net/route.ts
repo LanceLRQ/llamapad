@@ -20,14 +20,14 @@ export const dynamic = "force-dynamic";
  *   不代替此处的输入校验）
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   return NextResponse.json(await getHostNetSettingsSnapshot(getDb()));
 }
 
 export async function PUT(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const body = (await req.json().catch(() => null)) as { iface?: unknown } | null;

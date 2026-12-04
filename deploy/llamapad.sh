@@ -58,6 +58,10 @@ else
 fi
 LP_RAW_BASE="${LLAMAPAD_RAW_BASE:-https://raw.githubusercontent.com/LanceLRQ/llamapad}"
 LP_HUB_TAGS_URL="${LLAMAPAD_HUB_TAGS_URL:-https://hub.docker.com/v2/repositories/lancelrq/llamapad/tags?page_size=100}"
+LP_AGENT_BIN="$LP_BIN_DIR/llamapad-agent"
+LP_AGENT_CONFIG="$LP_ETC/llamapad-agent/config.json"
+LP_AGENT_SERVICE=llamapad-agent.service
+LP_AGENT_UNIT="$LP_ETC/systemd/system/$LP_AGENT_SERVICE"
 
 # 脚本自身路径：curl | bash 时为空（读不到自身文件，安装时改为按版本重新下载）
 LP_SELF="${BASH_SOURCE[0]:-}"
@@ -69,6 +73,7 @@ OPT_LANG=""
 OPT_TO=""
 OPT_REPO=""
 OPT_FOLLOW=0
+OPT_AGENT_ARGS=()
 CMD=""
 
 # ===== 2. i18n =====
@@ -100,6 +105,8 @@ MSG_zh_help_doctor='环境自检'
 MSG_en_help_doctor='Check the environment'
 MSG_zh_help_uninstall='卸载'
 MSG_en_help_uninstall='Uninstall'
+MSG_zh_help_agent='选装和管理独立 Host Agent（agent --help 查看用法）'
+MSG_en_help_agent='Install and manage an optional Host Agent (see agent --help)'
 MSG_zh_help_help='显示本帮助'
 MSG_en_help_help='Show this help'
 MSG_zh_help_version='显示脚本版本'
@@ -116,6 +123,40 @@ MSG_zh_unknown_option='未知选项：%s'
 MSG_en_unknown_option='Unknown option: %s'
 MSG_zh_extra_argument='多余的参数：%s'
 MSG_en_extra_argument='Unexpected argument: %s'
+MSG_zh_agent_usage='用法
+  llamapad agent <install|status|mode|logs|uninstall>
+  install --server URL --pair-token CODE [--binary PATH | --from-source [--repo DIR]] [--mode approval|full_access] [--name NAME]
+  mode approval|full_access
+  logs [-f | --follow]'
+MSG_en_agent_usage='Usage
+  llamapad agent <install|status|mode|logs|uninstall>
+  install --server URL --pair-token CODE [--binary PATH | --from-source [--repo DIR]] [--mode approval|full_access] [--name NAME]
+  mode approval|full_access
+  logs [-f | --follow]'
+MSG_zh_agent_systemd='Host Agent 选装需要 systemd'
+MSG_en_agent_systemd='The Host Agent installer requires systemd'
+MSG_zh_agent_paired='本机已有 Host Agent 配置。可用 llamapad agent mode 切换模式'
+MSG_en_agent_paired='This host already has an Agent configuration. Use llamapad agent mode to change its mode'
+MSG_zh_agent_binary_missing='找不到 Host Agent 二进制文件 %s'
+MSG_en_agent_binary_missing='Host Agent binary not found at %s'
+MSG_zh_agent_build_prerequisites='请安装 Go 1.22 或更新版本，并用 --repo DIR 指定含 agent/go.mod 的仓库'
+MSG_en_agent_build_prerequisites='Install Go 1.22 or later and use --repo DIR to select a checkout containing agent/go.mod'
+MSG_zh_agent_arch='此架构请使用 --binary 或 --from-source 安装 Host Agent'
+MSG_en_agent_arch='Use --binary or --from-source to install the Host Agent on this architecture'
+MSG_zh_agent_download_failed='下载 Host Agent 发布资产失败。请用 --binary 或 --from-source 安装'
+MSG_en_agent_download_failed='Host Agent release download failed. Install with --binary or --from-source'
+MSG_zh_agent_checksum='Host Agent 二进制 SHA-256 校验失败'
+MSG_en_agent_checksum='Host Agent binary SHA-256 verification failed'
+MSG_zh_agent_unit_path='Agent 的二进制和配置路径必须是绝对路径，且不能包含换行'
+MSG_en_agent_unit_path='Agent binary and configuration paths must be absolute and contain no line breaks'
+MSG_zh_agent_start_failed='Agent 已配对。服务启动失败，请查看 llamapad agent status'
+MSG_en_agent_start_failed='The Agent paired successfully. Service startup failed. Check llamapad agent status'
+MSG_zh_agent_installed='Host Agent 已配对并启动（%s）'
+MSG_en_agent_installed='Host Agent paired and started (%s)'
+MSG_zh_agent_mode_changed='本地 Agent 模式已设为 %s'
+MSG_en_agent_mode_changed='Local Agent mode is now %s'
+MSG_zh_agent_uninstalled='已停用并移除本地 Host Agent'
+MSG_en_agent_uninstalled='Local Host Agent stopped and removed'
 MSG_zh_need_root='该操作需要 root 权限，但当前不是 root 且没有可用的 sudo'
 MSG_en_need_root='This step needs root, but you are not root and sudo is not available'
 MSG_zh_docker_sudo_note='当前用户无权访问 docker.sock（不是 root 也不在 docker 组），接下来的 docker 命令将通过 sudo 执行，可能需要输入密码'
@@ -3245,13 +3286,172 @@ cmd_uninstall() {
   safe_remove_home
 }
 
-# ===== 14. 入口 =====
+# ===== 14. 可选 Host Agent =====
+
+# systemd 对 ExecStart 的引号、转义、% 说明符和 $ 变量都有自己的解析规则。
+agent_unit_arg() {
+  local value="${1//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  value="${value//%/%%}"
+  printf '"%s"' "${value//\$/\$\$}"
+}
+
+cmd_agent_install() (
+  local server="" pair_token="" mode=approval name="" binary="" from_source=0
+  local tmp candidate repo arch asset base expected
+  local pair_args=()
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --server | --pair-token | --mode | --name | --binary)
+        if [ -z "${2:-}" ] || [[ "$2" = --* ]]; then
+          err "$(t agent_usage)"
+          return 2
+        fi
+        case "$1" in
+          --server) server="$2" ;;
+          --pair-token) pair_token="$2" ;;
+          --mode) mode="$2" ;;
+          --name) name="$2" ;;
+          --binary) binary="$2" ;;
+        esac
+        shift 2
+        ;;
+      --from-source) from_source=1; shift ;;
+      *) err "$(t agent_usage)"; return 2 ;;
+    esac
+  done
+  if [ -z "$server" ] || ! [[ "$pair_token" =~ ^lpp_[A-Za-z0-9_-]+$ ]] ||
+    { [ "$mode" != approval ] && [ "$mode" != full_access ]; } ||
+    { [ -n "$binary" ] && [ "$from_source" = 1 ]; }; then
+    err "$(t agent_usage)"
+    return 2
+  fi
+  if [[ "$LP_AGENT_BIN" != /* || "$LP_AGENT_CONFIG" != /* ||
+    "$LP_AGENT_BIN$LP_AGENT_CONFIG" = *[$'\r\n']* ]]; then
+    err "$(t agent_unit_path)"
+    return 1
+  fi
+  as_root install -d -m 0700 "${LP_AGENT_CONFIG%/*}" || return 1
+  if as_root test -e "$LP_AGENT_CONFIG"; then
+    err "$(t agent_paired)"
+    return 1
+  fi
+
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/llamapad-agent.XXXXXX") || return 1
+  trap 'rm -rf -- "$tmp"' EXIT
+  candidate="$tmp/llamapad-agent"
+  if [ -n "$binary" ]; then
+    binary=$(abs_path "$binary")
+    [ -f "$binary" ] || { err "$(t agent_binary_missing "$binary")"; return 1; }
+    cp -- "$binary" "$candidate" || return 1
+  elif [ "$from_source" = 1 ]; then
+    repo=$(repo_resolve)
+    if [ -z "$repo" ] && [ -z "$OPT_REPO" ] && [ -f "$LP_SELF" ]; then
+      repo=$(abs_path "$(dirname "$LP_SELF")/..")
+    fi
+    if [ -z "$repo" ] || [ ! -f "$repo/agent/go.mod" ] || ! command -v go >/dev/null 2>&1; then
+      err "$(t agent_build_prerequisites)"
+      return 1
+    fi
+    (cd "$repo/agent" && GOTOOLCHAIN=local GOWORK=off GOPROXY=off GOSUMDB=off CGO_ENABLED=0 \
+      go build -trimpath -ldflags "-X main.version=$LLAMAPAD_SCRIPT_VERSION" -o "$candidate" ./cmd/llamapad-agent) || return 1
+  else
+    case "$(uname -m)" in
+      x86_64 | amd64) arch=amd64 ;;
+      aarch64 | arm64) arch=arm64 ;;
+      *) err "$(t agent_arch)"; return 1 ;;
+    esac
+    asset="llamapad-agent-linux-$arch"
+    base="https://github.com/LanceLRQ/llamapad/releases/download/v$LLAMAPAD_SCRIPT_VERSION"
+    if ! download_to "$base/$asset" "$candidate" || ! download_to "$base/SHA256SUMS" "$tmp/SHA256SUMS"; then
+      err "$(t agent_download_failed)"
+      return 1
+    fi
+    expected=$(awk -v asset="$asset" '$2 == asset { print $1 }' "$tmp/SHA256SUMS")
+    if ! [[ "$expected" =~ ^[a-f0-9]{64}$ ]] || [ "$(sha256_file "$candidate")" != "$expected" ]; then
+      err "$(t agent_checksum)"
+      return 1
+    fi
+  fi
+
+  pair_args=(--server "$server" --pair-token "$pair_token" --config "$tmp/config.json" --mode "$mode")
+  [ -z "$name" ] || pair_args+=(--name "$name")
+  chmod 0700 "$candidate" && "$candidate" pair "${pair_args[@]}" >/dev/null || return 1
+
+  cat >"$tmp/$LP_AGENT_SERVICE" <<EOF || return 1
+[Unit]
+Description=Llamapad Host Agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=$(agent_unit_arg "$LP_AGENT_BIN") run --config $(agent_unit_arg "$LP_AGENT_CONFIG")
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  as_root mkdir -p "$LP_BIN_DIR" "${LP_AGENT_UNIT%/*}" &&
+    as_root install -m 0755 "$candidate" "$LP_AGENT_BIN" &&
+    as_root install -m 0644 "$tmp/$LP_AGENT_SERVICE" "$LP_AGENT_UNIT" &&
+    as_root install -m 0600 "$tmp/config.json" "$LP_AGENT_CONFIG" || return 1
+  if ! as_root systemctl daemon-reload || ! as_root systemctl enable --now "$LP_AGENT_SERVICE"; then
+    err "$(t agent_start_failed)"
+    return 1
+  fi
+  ok "$(t agent_installed "$mode")"
+)
+
+cmd_agent() {
+  local action="${1:-help}" logs_args=()
+  [ "$#" -eq 0 ] || shift
+  case "$action" in
+    help | -h | --help) printf '%s\n' "$(t agent_usage)"; return 0 ;;
+  esac
+  platform_ok || { err "$(t unsupported_platform)"; return 1; }
+  command -v systemctl >/dev/null 2>&1 || { err "$(t agent_systemd)"; return 1; }
+  case "$action" in
+    install) cmd_agent_install "$@"; return ;;
+    mode)
+      if [ "$#" -ne 1 ] || { [ "$1" != approval ] && [ "$1" != full_access ]; }; then
+        err "$(t agent_usage)"
+        return 2
+      fi
+      as_root "$LP_AGENT_BIN" set-mode --config "$LP_AGENT_CONFIG" --mode "$1" && ok "$(t agent_mode_changed "$1")"
+      return
+      ;;
+    status | logs | uninstall)
+      [ "$#" -eq 0 ] || { err "$(t agent_usage)"; return 2; }
+      ;;
+    *) err "$(t agent_usage)"; return 2 ;;
+  esac
+  case "$action" in
+    status) systemctl status --no-pager "$LP_AGENT_SERVICE" ;;
+    logs)
+      logs_args=(--no-pager -u "$LP_AGENT_SERVICE" -n 200)
+      [ "$OPT_FOLLOW" = 0 ] || logs_args+=(-f)
+      as_root journalctl "${logs_args[@]}"
+      ;;
+    uninstall)
+      if as_root test -f "$LP_AGENT_UNIT"; then
+        as_root systemctl disable --now "$LP_AGENT_SERVICE" || return 1
+      fi
+      as_root rm -f -- "$LP_AGENT_UNIT" "$LP_AGENT_BIN" "$LP_AGENT_CONFIG" &&
+        as_root systemctl daemon-reload && ok "$(t agent_uninstalled)"
+      ;;
+  esac
+}
+
+# ===== 15. 入口 =====
 
 cmd_help() {
   local c
   t usage
   printf '\n\n%s\n' "$(t help_commands_title)"
-  for c in install start stop restart status logs config upgrade build doctor uninstall help version; do
+  for c in install start stop restart status logs config upgrade build doctor uninstall agent help version; do
     printf '  %-10s %s\n' "$c" "$(t "help_$c")"
   done
   printf '\n%s\n' "$(t help_options_title)"
@@ -3275,10 +3475,19 @@ parse_args() {
       --repo) OPT_REPO="${2:-}"; shift ;;
       --repo=*) OPT_REPO="${1#--repo=}" ;;
       -f | --follow) OPT_FOLLOW=1 ;;
-      -h | --help) CMD=help ;;
-      -*) detect_lang; err "$(t unknown_option "$1")"; return 2 ;;
+      -h | --help)
+        if [ "$CMD" = agent ]; then OPT_AGENT_ARGS+=("$1"); else CMD=help; fi
+        ;;
       *)
-        if [ -z "$CMD" ]; then CMD="$1"; else detect_lang; err "$(t extra_argument "$1")"; return 2; fi
+        if [ "$CMD" = agent ]; then
+          OPT_AGENT_ARGS+=("$1")
+        elif [[ "$1" = -* ]]; then
+          detect_lang; err "$(t unknown_option "$1")"; return 2
+        elif [ -z "$CMD" ]; then
+          CMD="$1"
+        else
+          detect_lang; err "$(t extra_argument "$1")"; return 2
+        fi
         ;;
     esac
     shift
@@ -3301,6 +3510,7 @@ main() {
   case "$CMD" in
     help) cmd_help; return 0 ;;
     version) printf '%s\n' "$LLAMAPAD_SCRIPT_VERSION"; return 0 ;;
+    agent) cmd_agent "${OPT_AGENT_ARGS[@]}"; return ;;
   esac
   trap ui_restore EXIT
   trap 'ui_restore; exit 130' INT TERM

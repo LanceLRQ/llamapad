@@ -31,7 +31,7 @@ const bodySchema = z.object({ targetId: z.string().min(1) });
  * 结果落库与否由 runExtract 决定：首次直接落，重跑不落、交给 save 路由。
  */
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const id = Number((await ctx.params).id);

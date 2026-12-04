@@ -28,7 +28,7 @@ export const dynamic = "force-dynamic";
  * 「更多」按钮的目标，给一个根比给一串拼好的 URL 更省也更好测。
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const params = new URL(req.url).searchParams;

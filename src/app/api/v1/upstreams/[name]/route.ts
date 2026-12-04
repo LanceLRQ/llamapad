@@ -50,7 +50,7 @@ function errorResponse(error: unknown): Response {
 }
 
 export async function GET(req: Request, ctx: Ctx): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const db = getDb();
@@ -61,7 +61,7 @@ export async function GET(req: Request, ctx: Ctx): Promise<Response> {
 }
 
 export async function PUT(req: Request, ctx: Ctx): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const parsed = updateBody.safeParse(await req.json().catch(() => null));
@@ -89,7 +89,7 @@ export async function PUT(req: Request, ctx: Ctx): Promise<Response> {
 }
 
 export async function DELETE(req: Request, ctx: Ctx): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const { name } = await ctx.params;

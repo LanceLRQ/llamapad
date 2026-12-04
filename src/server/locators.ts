@@ -1,9 +1,17 @@
+import path from "node:path";
 import { getDockerAdapter } from "./adapters";
+import { isDockerodeAdapter } from "./adapters/dockerode";
 import type { DockerAdapter } from "./adapters/types";
+import { createShellApprovalGateway, type ShellApprovalGateway } from "./agent/approval";
+import { createAgentHub, type AgentHub } from "./agent/hub";
+import { createModelBenchmarkLock } from "./benchmark/httpProbe";
 import { createDownloadManager, type DownloadManager } from "./download/manager";
 import { getDb } from "./db";
 import { waitForIdle } from "./drain";
 import { startEventRetentionTimer } from "./events";
+import { createHardwareProbe, type HardwareProbe, type HostAgentHardwareOverlay } from "./hardwareProbe";
+import { createLogStore, type LogStore } from "./logStore";
+import { createLogBufferStore, type LogBufferStore } from "./logsStream";
 import { parseFakeGpuCount } from "../lib/fake-gpu-count";
 import { createFakeGpuExecFile } from "./metrics/fake-gpus";
 import { createMetricsCollector, type MetricsCollector } from "./metrics/collector";
@@ -11,7 +19,7 @@ import { sumGpuTotals } from "./metrics/latest";
 import type { ExecFileLike } from "./metrics/nvidiaSmi";
 import { createMetricsStore, type MetricsStore } from "./metrics/store";
 import { createNamespaceService, type NamespaceService } from "./namespaces";
-import { getModelsHost, getPanelConfig } from "./panelConfig";
+import { getConfigPath, getModelsHost, getPanelConfig } from "./panelConfig";
 import { createPortProbe } from "./portProbe";
 import { createRunsRepo, type RunsRepo } from "./runs";
 import { listUpstreams } from "./repo/upstreams";
@@ -88,6 +96,66 @@ export function getRuntimeService(): RuntimeService {
 /** panel 视角的 models 根（decorateModels 的文件扫描根；不存在时 fsScanner 容错为 missing） */
 export function getPanelModelsRoot(): string {
   return getPanelConfig().paths.models.panel;
+}
+
+const globalForHardware = globalThis as typeof globalThis & {
+  __llamapadHardwareProbe?: HardwareProbe;
+};
+
+export function setHostAgentHardwareOverlay(overlay: HostAgentHardwareOverlay | null): void {
+  getHardwareProbe().setHostAgentHardwareOverlay(overlay);
+}
+
+export function getHardwareProbe(): HardwareProbe {
+  return globalForHardware.__llamapadHardwareProbe ??= createHardwareProbe({
+    modelsPath: getPanelModelsRoot(),
+    hostModelsPath: getModelsHost(),
+    dockerInfo: async () => {
+      const adapter = getSharedDockerAdapter();
+      return isDockerodeAdapter(adapter) ? adapter.hardwareInfo() : null;
+    },
+  });
+}
+
+const globalForAgent = globalThis as typeof globalThis & {
+  __llamapadAgentHub?: AgentHub;
+  __llamapadShellApprovals?: ShellApprovalGateway;
+};
+
+export function getAgentHub(): AgentHub {
+  return globalForAgent.__llamapadAgentHub ??= createAgentHub(getDb(), { setHardwareOverlay: setHostAgentHardwareOverlay });
+}
+
+export function getShellApprovalGateway(): ShellApprovalGateway {
+  return globalForAgent.__llamapadShellApprovals ??= createShellApprovalGateway(getDb(), getAgentHub(), {
+    ensureNotifications: getWebhookDispatcher,
+  });
+}
+
+const globalForBenchmark = globalThis as typeof globalThis & {
+  __llamapadModelBenchmarkLock?: ReturnType<typeof createModelBenchmarkLock>;
+};
+
+export function getModelBenchmarkLock() {
+  return globalForBenchmark.__llamapadModelBenchmarkLock ??= createModelBenchmarkLock();
+}
+
+const globalForLogs = globalThis as typeof globalThis & {
+  __llamapadLogStore?: LogStore;
+  __llamapadLogBufferStore?: LogBufferStore;
+};
+
+/** SSE 落盘和一次性 Tail 共用同一份日志存储，目录与 export/ 同级。 */
+export function getLogStore(): LogStore {
+  return globalForLogs.__llamapadLogStore ??= createLogStore(
+    path.join(path.dirname(getConfigPath()), "logs"),
+    { failSilently: true },
+  );
+}
+
+/** SSE 跨连接补发所用的进程级环形缓冲。 */
+export function getLogBufferStore(): LogBufferStore {
+  return globalForLogs.__llamapadLogBufferStore ??= createLogBufferStore(undefined, { diskStore: getLogStore() });
 }
 
 const globalForRuns = globalThis as typeof globalThis & {

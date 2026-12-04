@@ -127,6 +127,7 @@ export function createWebhookDispatcher(deps: WebhookDispatcherDeps): WebhookDis
 
   let timer: ReturnType<typeof setInterval> | undefined;
   let cursor = 0;
+  let dispatching = false;
 
   async function tick(): Promise<void> {
     const rows = deps.db
@@ -159,7 +160,11 @@ export function createWebhookDispatcher(deps: WebhookDispatcherDeps): WebhookDis
     start() {
       if (timer !== undefined) return; // 幂等，对齐 metrics/collector.ts 的 start()
       cursor = readOrInitCursor(deps.db);
-      timer = setInterval(() => void tick(), interval);
+      timer = setInterval(() => {
+        if (dispatching) return;
+        dispatching = true;
+        void tick().finally(() => { dispatching = false; });
+      }, interval);
     },
     stop() {
       if (timer === undefined) return;

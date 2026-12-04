@@ -183,6 +183,70 @@
     "submitSetup": "Save and continue",
     "submitting": "Submitting…"
   },
+  "hostAgent": {
+    "title": "Host Agent and remote execution",
+    "pair": "Generate pairing code",
+    "pairExpires": "Pairing code expires at {time}",
+    "copyInstall": "Copy install command",
+    "agents": "Paired agents",
+    "noAgents": "No paired agents yet",
+    "lastSeen": "Last heartbeat {time}",
+    "agentStatus": {
+      "online": "Online",
+      "offline": "Offline"
+    },
+    "modes": {
+      "approval": "Tiered approval",
+      "full_access": "Automatic approval"
+    },
+    "disconnect": "Disconnect now",
+    "revoke": "Revoke",
+    "revokeTitle": "Revoke {name}?",
+    "revokeDescription": "This disconnects the agent immediately and removes its credentials, approvals, and leases. Pair the agent again to reconnect.",
+    "leases": "Active leases",
+    "noLeases": "No active leases",
+    "tuningWindow": "Tuning window",
+    "sessionActor": "Panel session",
+    "revokeLease": "Revoke lease",
+    "audit": "Recent approvals and executions",
+    "noAudit": "No executions yet",
+    "selected": "Allowed",
+    "truncated": "Output truncated",
+    "approvalTitle": "Remote execution approvals",
+    "pendingCount": "{count, plural, one {# approval pending} other {# approvals pending}}",
+    "expiresAt": "Expires {time}",
+    "targets": {
+      "host": "Host"
+    },
+    "steps": "Select steps to allow",
+    "tiers": {
+      "tier0_readonly": "Tier 0 · Read-only",
+      "tier1_reversible": "Tier 1 · Reversible",
+      "tier2_high_risk": "Tier 2 · High risk",
+      "hard_deny": "Denied"
+    },
+    "approveOnce": "Allow once",
+    "approveSimilar": "Allow similar for 30 min",
+    "approveWindow": "Open 15-min tuning window",
+    "rejectNote": "Rejection note (optional)",
+    "reject": "Reject",
+    "approvalOffline": "The agent is offline. Approve once it reconnects.",
+    "requestFailed": "The action failed. Try again.",
+    "cancel": "Cancel",
+    "status": {
+      "pending": "Pending approval",
+      "rejected": "Rejected",
+      "expired": "Expired",
+      "approved": "Approved",
+      "auto_full_access": "Mode approved",
+      "auto_readonly": "Read-only approved",
+      "auto_lease": "Lease approved",
+      "completed": "Completed",
+      "failed": "Failed",
+      "canceled": "Canceled",
+      "timed_out": "Timed out"
+    }
+  },
   "pages": {
     "startProgress": {
       "titleStarting": "Starting {name}",
@@ -1474,11 +1538,47 @@
       "errorRequest": "Request failed, please try again later",
       "errorNetwork": "Network error, check the panel service and retry",
       "accountTitle": "Account & security",
+      "mcpGuide": {
+        "title": "AI / MCP setup",
+        "scopeHint": "Issue an {preset} token (read + tune) for tuning. Replace {token} with your issued token in your local config.",
+        "clientLabel": "MCP client",
+        "stdioLabel": "stdio bridge",
+        "copyConfig": "Copy config",
+        "hints": {
+          "claude": "Merge into your user config at ~/.claude.json.",
+          "cursor": "Merge into ~/.cursor/mcp.json.",
+          "antigravity": "Open the raw config in MCP Servers and merge into mcp_config.json.",
+          "stdio": "Requires Node.js 20+. Use the absolute path to the script on the client machine."
+        }
+      },
       "tokenListTitle": "API Tokens",
       "tokenListHint": "For external programs calling panel APIs (Authorization: Bearer). You can choose whether to save the plaintext when issuing a token; if saved, it can be revealed and copied from the list below at any time.",
       "tokenColName": "Name",
       "tokenColSecret": "Secret",
       "tokenColCreated": "Issued",
+      "tokenColScopes": "Scopes",
+      "tokenColExpires": "Expires",
+      "tokenColLastUsed": "Last used",
+      "tokenExpiryLabel": "Expires in",
+      "tokenExpiryDays": "{days} days",
+      "tokenNeverExpires": "Never expires",
+      "tokenExpired": "Expired",
+      "tokenNeverUsed": "Never used",
+      "tokenScopePresets": {
+        "readonly": "Read only",
+        "ai_tuner": "AI tuner",
+        "full_ops": "Full operations",
+        "admin": "Administrator"
+      },
+      "tokenScopes": {
+        "read": "Read",
+        "tune": "Tune",
+        "ops": "Operate",
+        "files_write": "Write files",
+        "container_admin": "Manage containers",
+        "shell": "Shell"
+      },
+      "tokenShellRisk": "Shell is a high-risk permission. Enable it only for clients that need to run shell commands.",
       "tokenUnnamed": "Unnamed",
       "tokenPlainUnavailable": "Plaintext not saved (not checked at issue time, or issued before this feature) — revoke and re-issue if you need it",
       "tokenCreatePlaceholder": "Purpose note (e.g. dsh-plugin)",
@@ -1714,6 +1814,7 @@
         "tokenPlaceholderWecom": "Bot key (leave blank if already in the URL)",
         "kindsLabel": "Subscribed events",
         "kindDownload": "Downloads",
+        "kindShellApproval": "Remote execution approvals",
         "kindModel": "Model start/stop",
         "kindAuth": "Auth",
         "kindNamespace": "Namespaces",

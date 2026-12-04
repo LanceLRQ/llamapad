@@ -15,7 +15,7 @@ describe("DOCS_SECTIONS / DOCS_ORDER", () => {
       "deployment", "install-script", "nginx",
       "models", "downloads", "files", "settings",
       "monitoring", "config", "troubleshooting",
-      "inference", "api",
+      "inference", "api", "ai-mcp", "host-agent",
     ]);
   });
 

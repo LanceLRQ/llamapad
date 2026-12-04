@@ -1,11 +1,14 @@
+import { isDeepStrictEqual } from "node:util";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/server/auth";
+import { assertContainerConfigWrite, ContainerConfigWriteError } from "@/server/containerGuard";
 import { getDb } from "@/server/db";
 import { getPanelModelsRoot, getRuntimeService } from "@/server/locators";
 import { decorateModel, managedDefaultForDisplay } from "@/server/modelsView";
 import { runningModelNames } from "@/server/runtime";
 import { createModelRepo } from "@/server/repo/models";
+import { createTuningRepo } from "@/server/repo/tuning";
 import { downloadSchema, loraAdaptersSchema, NAMESPACE_PATTERN, overridesSchema } from "@/core/schemas";
 import { maybeAutoSnapshot } from "@/server/snapshot";
 
@@ -83,7 +86,7 @@ export async function GET(
   req: Request,
   ctx: { params: Promise<{ name: string }> },
 ): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const { name } = await ctx.params;
@@ -96,7 +99,7 @@ export async function PUT(
   req: Request,
   ctx: { params: Promise<{ name: string }> },
 ): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "tune" });
   if (auth instanceof Response) return auth;
 
   const { name } = await ctx.params;
@@ -130,11 +133,25 @@ export async function PUT(
     const status = new URL(req.url).searchParams.get("view") === "profile"
       ? await getRuntimeService().getRuntimeStatus()
       : null;
-    const updated = repo.updateModel(name, patch);
-    const changed = Object.entries(patch)
-      .filter(([, value]) => value !== undefined)
-      .map(([key]) => key);
-    recordEvent("model.update", `更新模型 ${name}（${changed.join("、")}）`);
+    const updated = db.transaction(() => {
+      const previous = repo.getModel(name);
+      if (!previous) return null;
+      if (patch.overrides !== undefined) {
+        assertContainerConfigWrite(auth.scopes, previous.overrides.docker, patch.overrides.docker);
+        if (!isDeepStrictEqual(previous.overrides, patch.overrides)) {
+          createTuningRepo(db).recordRevision(name, previous.overrides, {
+            reason: "model.update", actor: auth.kind === "session" ? "session" : `token:${auth.tokenId}`,
+          });
+        }
+      }
+      const updated = repo.updateModel(name, patch);
+      const changed = Object.entries(patch)
+        .filter(([, value]) => value !== undefined)
+        .map(([key]) => key);
+      recordEvent("model.update", `更新模型 ${name}（${changed.join("、")}）`);
+      return updated;
+    }).immediate();
+    if (!updated) return notFound(name);
     maybeAutoSnapshot(db); // 配置变更点：自动快照（同步写盘毫秒级；失败仅 warn）
     if (status) {
       return NextResponse.json(decorateModel(
@@ -147,6 +164,7 @@ export async function PUT(
     }
     return NextResponse.json(updated);
   } catch (error) {
+    if (error instanceof ContainerConfigWriteError) return error.response;
     // repo 内 modelSchema 复核失败（message 含字段路径）等业务性错误 → 400
     return NextResponse.json({ error: (error as Error).message }, { status: 400 });
   }
@@ -156,7 +174,7 @@ export async function DELETE(
   req: Request,
   ctx: { params: Promise<{ name: string }> },
 ): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const { name } = await ctx.params;

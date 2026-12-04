@@ -26,6 +26,7 @@ export interface SseSession {
  */
 export function sseResponse(
   setup: (session: SseSession, controller: ReadableStreamDefaultController) => void | Promise<void>,
+  onCancel?: () => void,
 ): Response {
   const encoder = new TextEncoder();
   /** 心跳句柄；undefined = 已清理 */
@@ -117,6 +118,7 @@ export function sseResponse(
     // 客户端断开（reader.cancel / 连接重置）：清心跳
     cancel() {
       teardown();
+      onCancel?.();
     },
   });
 

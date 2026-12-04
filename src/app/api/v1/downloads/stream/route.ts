@@ -22,7 +22,7 @@ export const dynamic = "force-dynamic";
  * 断线重连：EventSource 自动重连，重连后 history/tasks 首刷即对齐。
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const db = getDb();

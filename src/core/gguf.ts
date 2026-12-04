@@ -55,6 +55,13 @@ export interface GgufMeta {
   nextnPredictLayers: number | null;
   isLoraAdapter: boolean;
   contextLength: number | null;
+  embeddingLength: number | null;
+  headCount: number | null;
+  headCountKv: number | null;
+  keyLength: number | null;
+  valueLength: number | null;
+  expertCount: number | null;
+  expertUsedCount: number | null;
   fileType: number | null;
   /** chat template（jinja 源码，STRING 类型，近 10KB 量级）；GGUF 未内嵌模板时为 null */
   chatTemplate: string | null;
@@ -78,6 +85,13 @@ export const GGUF_INTEREST = {
   splitTensorsCount: "split.tensors.count",
   blockCountSuffix: ".block_count",
   contextLengthSuffix: ".context_length",
+  embeddingLengthSuffix: ".embedding_length",
+  headCountSuffix: ".attention.head_count",
+  headCountKvSuffix: ".attention.head_count_kv",
+  keyLengthSuffix: ".attention.key_length",
+  valueLengthSuffix: ".attention.value_length",
+  expertCountSuffix: ".expert_count",
+  expertUsedCountSuffix: ".expert_used_count",
   /** MTP 预测头层数，见 lib/mtp-kind.ts */
   nextnPredictLayersSuffix: ".nextn_predict_layers",
   /** 「思考强度」reasoning_effort 判定的唯一数据来源，见 lib/reasoning-effort.ts */
@@ -157,6 +171,13 @@ function isInterestKey(key: string): boolean {
     key === GGUF_INTEREST.chatTemplate ||
     key.endsWith(GGUF_INTEREST.blockCountSuffix) ||
     key.endsWith(GGUF_INTEREST.contextLengthSuffix) ||
+    key.endsWith(GGUF_INTEREST.embeddingLengthSuffix) ||
+    key.endsWith(GGUF_INTEREST.headCountSuffix) ||
+    key.endsWith(GGUF_INTEREST.headCountKvSuffix) ||
+    key.endsWith(GGUF_INTEREST.keyLengthSuffix) ||
+    key.endsWith(GGUF_INTEREST.valueLengthSuffix) ||
+    key.endsWith(GGUF_INTEREST.expertCountSuffix) ||
+    key.endsWith(GGUF_INTEREST.expertUsedCountSuffix) ||
     key.endsWith(GGUF_INTEREST.nextnPredictLayersSuffix)
   );
 }
@@ -307,20 +328,22 @@ export async function parseGguf(reader: ByteReader, opts?: { maxScanBytes?: numb
   const isLoraAdapter = collected.get(GGUF_INTEREST.generalType) === "adapter" &&
     collected.get(GGUF_INTEREST.adapterType) === "lora";
 
-  let blockCount: number | null = null;
-  let contextLength: number | null = null;
-  let nextnPredictLayers: number | null = null;
-  if (architecture !== null) {
-    const bc = collected.get(`${architecture}${GGUF_INTEREST.blockCountSuffix}`);
-    const cl = collected.get(`${architecture}${GGUF_INTEREST.contextLengthSuffix}`);
-    const nextn = collected.get(`${architecture}${GGUF_INTEREST.nextnPredictLayersSuffix}`);
-    blockCount = typeof bc === "number" ? bc : null;
-    contextLength = typeof cl === "number" ? cl : null;
-    nextnPredictLayers = typeof nextn === "number" ? nextn : null;
-  }
+  const archNumber = (suffix: string): number | null => {
+    const value = architecture === null ? undefined : collected.get(`${architecture}${suffix}`);
+    return typeof value === "number" ? value : null;
+  };
 
   return {
-    version, architecture, blockCount, tensorCount, splitTensorsTotal, nextnPredictLayers,
-    contextLength, fileType, chatTemplate, truncated, isLoraAdapter,
+    version, architecture, tensorCount, splitTensorsTotal, fileType, chatTemplate, truncated, isLoraAdapter,
+    blockCount: archNumber(GGUF_INTEREST.blockCountSuffix),
+    contextLength: archNumber(GGUF_INTEREST.contextLengthSuffix),
+    nextnPredictLayers: archNumber(GGUF_INTEREST.nextnPredictLayersSuffix),
+    embeddingLength: archNumber(GGUF_INTEREST.embeddingLengthSuffix),
+    headCount: archNumber(GGUF_INTEREST.headCountSuffix),
+    headCountKv: archNumber(GGUF_INTEREST.headCountKvSuffix),
+    keyLength: archNumber(GGUF_INTEREST.keyLengthSuffix),
+    valueLength: archNumber(GGUF_INTEREST.valueLengthSuffix),
+    expertCount: archNumber(GGUF_INTEREST.expertCountSuffix),
+    expertUsedCount: archNumber(GGUF_INTEREST.expertUsedCountSuffix),
   };
 }

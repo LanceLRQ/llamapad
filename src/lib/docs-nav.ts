@@ -20,7 +20,7 @@ export const DOCS_SECTIONS: readonly { key: DocsSectionKey; slugs: readonly stri
   { key: "deploy", slugs: ["deployment", "install-script", "nginx"] },
   { key: "use", slugs: ["models", "downloads", "files", "settings"] },
   { key: "operate", slugs: ["monitoring", "config", "troubleshooting"] },
-  { key: "api", slugs: ["inference", "api"] },
+  { key: "api", slugs: ["inference", "api", "ai-mcp", "host-agent"] },
 ];
 
 /** 扁平顺序（/docs 入口取首篇、排序判定都用它，不必自己摊平分组表） */

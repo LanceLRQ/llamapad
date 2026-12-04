@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
  * 消息幂等替换整表）——不做 Last-Event-ID 重放（理由见 eventsStream.ts）。
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   return sseResponse((session, controller) => {

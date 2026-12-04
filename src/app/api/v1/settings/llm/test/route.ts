@@ -50,7 +50,7 @@ function maskApiKey(message: string, apiKey: string): string {
  * HTTP 200 + error 体。
  */
 export async function POST(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const config = resolveLlmConfig(getDb());

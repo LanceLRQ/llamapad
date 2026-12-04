@@ -468,4 +468,124 @@ CREATE INDEX idx_upstream_aliases_upstream ON upstream_aliases(upstream, positio
 ALTER TABLE models ADD COLUMN lora_adapters TEXT;
 ALTER TABLE gguf_meta ADD COLUMN is_lora_adapter INTEGER;
 `,
+  // v25：历史 Token 的 scopes 保持 NULL，留给鉴权按兼容权限解释。
+  `
+ALTER TABLE api_tokens ADD COLUMN scopes TEXT;
+ALTER TABLE api_tokens ADD COLUMN expires_at INTEGER;
+ALTER TABLE api_tokens ADD COLUMN last_used_at INTEGER;
+`,
+  // v26：重建 GGUF 纯缓存，使存量模型重新采集注意力与 MoE 结构。
+  `
+DROP TABLE IF EXISTS gguf_meta;
+CREATE TABLE gguf_meta(
+  path TEXT PRIMARY KEY,
+  size INTEGER NOT NULL,
+  mtime INTEGER NOT NULL,
+  arch TEXT,
+  block_count INTEGER,
+  context_length INTEGER,
+  file_type INTEGER,
+  chat_template TEXT,
+  tensor_count INTEGER,
+  nextn_predict_layers INTEGER,
+  split_tensors_total INTEGER,
+  parsed_at INTEGER NOT NULL,
+  is_lora_adapter INTEGER,
+  embedding_length INTEGER,
+  head_count INTEGER,
+  head_count_kv INTEGER,
+  key_length INTEGER,
+  value_length INTEGER,
+  expert_count INTEGER,
+  expert_used_count INTEGER
+);
+`,
+  // v27：保存配置版本快照与调优实验记录。
+  `
+CREATE TABLE config_revisions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  model TEXT NOT NULL,
+  overrides_json TEXT NOT NULL,
+  reason TEXT,
+  actor TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_config_revisions_model ON config_revisions(model, id DESC);
+
+CREATE TABLE tuning_experiments(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  model TEXT NOT NULL,
+  revision_before_id INTEGER REFERENCES config_revisions(id) ON DELETE SET NULL,
+  revision_after_id INTEGER REFERENCES config_revisions(id) ON DELETE SET NULL,
+  mode TEXT NOT NULL,
+  hardware_fingerprint TEXT,
+  params_diff_json TEXT,
+  metrics_json TEXT NOT NULL,
+  verdict TEXT NOT NULL DEFAULT 'recorded',
+  note TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_tuning_experiments_model ON tuning_experiments(model, id DESC);
+`,
+  // v28：宿主机配对、远程执行审批及限时租约。
+  `
+CREATE TABLE host_agents(
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  token_tail TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'approval',
+  hostname TEXT,
+  os_info TEXT,
+  version TEXT,
+  capabilities_json TEXT,
+  policy_summary_json TEXT,
+  status TEXT NOT NULL DEFAULT 'offline',
+  last_seen_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE agent_pair_tokens(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  token_hash TEXT NOT NULL UNIQUE,
+  note TEXT,
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE shell_approvals(
+  id TEXT PRIMARY KEY,
+  agent_id TEXT NOT NULL REFERENCES host_agents(id) ON DELETE CASCADE,
+  token_id INTEGER,
+  actor_label TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  target TEXT NOT NULL,
+  steps_json TEXT NOT NULL,
+  steps_hash TEXT NOT NULL,
+  highest_tier TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL,
+  decision_note TEXT,
+  approved_indices_json TEXT,
+  expires_at INTEGER NOT NULL,
+  decided_at INTEGER,
+  result_json TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_shell_approvals_status ON shell_approvals(status, created_at DESC);
+
+CREATE TABLE shell_leases(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id TEXT NOT NULL REFERENCES host_agents(id) ON DELETE CASCADE,
+  token_id INTEGER,
+  scope_type TEXT NOT NULL,
+  pattern TEXT NOT NULL,
+  max_tier TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  revoked_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_shell_leases_active ON shell_leases(agent_id, revoked_at, expires_at);
+`,
 ];

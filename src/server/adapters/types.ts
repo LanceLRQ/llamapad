@@ -41,6 +41,22 @@ export interface ContainerSpec {
   entrypoint?: string[];
 }
 
+/** 只读模型库里的单次 llama-bench 任务。 */
+export interface OneShotContainerSpec {
+  image: string;
+  modelsHostPath: string;
+  gpu: string;
+  args: string[];
+  timeoutMs: number;
+}
+
+export interface OneShotContainerResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+}
+
 /**
  * start() 的可选启动阶段回调（启动中状态上报，见 ../runtime.ts 的 StartingModel）。
  * dockerode 在本地无镜像（404）→ 拉取前回调 "pulling"；容器创建成功、
@@ -84,6 +100,9 @@ export interface ContainerStatus {
   /** 容器标签（docker inspect 的 Config.Labels）；"谁是当前运行模型"等
    *  判定从 label 读取而非内存状态，面板重启后可自愈 */
   labels?: Record<string, string>;
+  /** 真实启动参数与设备选择，仅由 status() 的容器详情提供。 */
+  args?: string[];
+  gpu?: string;
 }
 
 /**
@@ -113,6 +132,7 @@ export interface ContainerStatsSample {
  * mock 与 real（M1 dockerode）可互换。
  */
 export interface DockerAdapter {
+  runOneShot(spec: OneShotContainerSpec): Promise<OneShotContainerResult>;
   /**
    * 创建并启动容器；同名容器应先移除旧实例（recreate 语义）。
    * hooks 可选（启动中状态上报，见 StartHooks 注释）：不传时行为与此前完全一致。

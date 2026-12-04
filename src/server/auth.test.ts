@@ -1,6 +1,8 @@
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type Database from "better-sqlite3";
+import { ALL_SCOPES, LEGACY_TOKEN_SCOPES } from "@/core/scopes";
 import { openDb, runMigrations } from "./db";
+import { MIGRATIONS } from "./migrations";
 import {
   createAdminIfEmpty,
   createSession,
@@ -39,7 +41,10 @@ function restoreEnv() {
   else process.env.PANEL_ADMIN_PASSWORD = adminPwBackup;
 }
 
-afterEach(restoreEnv);
+afterEach(() => {
+  restoreEnv();
+  vi.useRealTimers();
+});
 
 afterAll(restoreEnv);
 
@@ -128,7 +133,9 @@ describe("API token", () => {
     const req = new Request("http://x/api/v1/models", {
       headers: { authorization: `Bearer ${token}` },
     });
-    await expect(requireAuth(req, db)).resolves.toEqual({ ok: true });
+    await expect(requireAuth(req, db)).resolves.toEqual({
+      ok: true, kind: "token", tokenId: 1, tokenName: "ci", scopes: new Set(LEGACY_TOKEN_SCOPES),
+    });
   });
 });
 
@@ -164,8 +171,8 @@ describe("requireAuth", () => {
     const db = makeDb();
     const secret = getOrCreateSessionSecret(db);
     const token = createSession(secret, 600);
-    const result = await requireAuth(req({ cookie: `llamapad_session=${token}` }), db);
-    expect(result).toEqual({ ok: true });
+    const result = await requireAuth(req({ cookie: `llamapad_session=${token}` }), db, { requiredScope: "shell" });
+    expect(result).toEqual({ ok: true, kind: "session", scopes: new Set(ALL_SCOPES) });
   });
 
   it("allowBearer:false 时 Bearer 被拒（仅 session 可用），session 仍可用", async () => {
@@ -189,7 +196,7 @@ describe("requireAuth", () => {
     const sessionReq = new Request("http://x/api/v1/auth/tokens", {
       headers: { cookie: `llamapad_session=${sessionToken}` },
     });
-    expect(await requireAuth(sessionReq, db, { allowBearer: false })).toEqual({ ok: true });
+    expect(await requireAuth(sessionReq, db, { allowBearer: false })).toMatchObject({ ok: true, kind: "session" });
   });
 
   it("多 cookie 时正确定位 llamapad_session", async () => {
@@ -200,7 +207,73 @@ describe("requireAuth", () => {
       req({ cookie: `theme=dark; llamapad_session=${token}; other=1` }),
       db,
     );
-    expect(result).toEqual({ ok: true });
+    expect(result).toMatchObject({ ok: true, kind: "session" });
+  });
+
+  it("v24 升级保留历史 Token，权限不包含 shell", async () => {
+    const db = openDb(":memory:");
+    for (const sql of MIGRATIONS.slice(0, 24)) db.exec(sql);
+    db.pragma("user_version = 24");
+    const token = generateApiToken();
+    db.prepare("INSERT INTO api_tokens(token_hash, created_at) VALUES (?, ?)").run(hashToken(token), Date.now());
+
+    runMigrations(db);
+    expect(db.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
+    expect(listApiTokens(db)[0]).toMatchObject({ scopes: LEGACY_TOKEN_SCOPES, expiresAt: null, lastUsedAt: null });
+    const request = req({ authorization: `Bearer ${token}` });
+    expect(await requireAuth(request, db, { requiredScope: "container_admin" })).toMatchObject({ ok: true });
+    const denied = await requireAuth(request, db, { requiredScope: "shell" }) as Response;
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toEqual({ error: "forbidden", requiredScope: "shell" });
+    db.close();
+  });
+
+  it("Bearer 校验蕴含范围，拒绝未授权的写操作", async () => {
+    const db = makeDb();
+    const token = issueApiToken(db, "tuner", { storePlain: false, scopes: ["tune"] });
+    const request = req({ authorization: `Bearer ${token}` });
+
+    const denied = await requireAuth(request, db, { requiredScope: "ops" }) as Response;
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toEqual({ error: "forbidden", requiredScope: "ops" });
+    expect(listApiTokens(db)[0].lastUsedAt).toBeNull();
+    expect(await requireAuth(request, db, { requiredScope: "read" })).toEqual({
+      ok: true, kind: "token", tokenId: 1, tokenName: "tuner", scopes: new Set(["read", "tune"]),
+    });
+    db.close();
+  });
+
+  it("到达 expiresAt 当刻拒绝 Bearer，并且不更新最近使用时间", async () => {
+    vi.useFakeTimers();
+    const db = makeDb();
+    const expiresAt = Date.now() + 1_000;
+    const token = issueApiToken(db, null, { storePlain: false, scopes: ["read"], expiresAt });
+    vi.setSystemTime(expiresAt);
+
+    const denied = await requireAuth(req({ authorization: `Bearer ${token}` }), db) as Response;
+    expect(denied.status).toBe(401);
+    expect(await denied.json()).toEqual({ error: "token_expired" });
+    expect(listApiTokens(db)[0]).toMatchObject({ expiresAt: new Date(expiresAt).toISOString(), lastUsedAt: null });
+    db.close();
+  });
+
+  it("成功认证时只在首次或间隔超过 60 秒时记录最近使用时间", async () => {
+    vi.useFakeTimers();
+    const db = makeDb();
+    const now = Date.now();
+    const token = issueApiToken(db, null, { storePlain: false });
+    const request = req({ authorization: `Bearer ${token}` });
+
+    await requireAuth(request, db);
+    const first = new Date(now).toISOString();
+    expect(listApiTokens(db)[0].lastUsedAt).toBe(first);
+    vi.setSystemTime(now + 60_000);
+    await requireAuth(request, db);
+    expect(listApiTokens(db)[0].lastUsedAt).toBe(first);
+    vi.setSystemTime(now + 60_001);
+    await requireAuth(request, db);
+    expect(listApiTokens(db)[0].lastUsedAt).toBe(new Date(now + 60_001).toISOString());
+    db.close();
   });
 });
 
@@ -392,7 +465,7 @@ describe("API token 生命周期", () => {
     expect(getApiTokenPlain(db, rows[0]!.id)).toBe(token);
 
     const req = new Request("http://panel/api/v1/models", { headers: { authorization: `Bearer ${token}` } });
-    expect(await requireAuth(req, db)).toEqual({ ok: true });
+    expect(await requireAuth(req, db)).toMatchObject({ ok: true, kind: "token" });
   });
 
   it("storePlain: false → token_plain 写 NULL，hasPlain 为 false，Bearer 认证仍可用", async () => {
@@ -404,7 +477,7 @@ describe("API token 生命周期", () => {
 
     // 不存明文不影响鉴权：requireAuth 比对的是 sha256 哈希，与 token_plain 无关
     const req = new Request("http://panel/api/v1/models", { headers: { authorization: `Bearer ${token}` } });
-    expect(await requireAuth(req, db)).toEqual({ ok: true });
+    expect(await requireAuth(req, db)).toMatchObject({ ok: true, kind: "token" });
   });
 });
 

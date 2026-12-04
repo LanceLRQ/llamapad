@@ -26,13 +26,13 @@ const createBody = z.object({
 });
 
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
   return NextResponse.json({ presets: listPresets(getDb()) });
 }
 
 export async function POST(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "tune" });
   if (auth instanceof Response) return auth;
 
   const parsed = createBody.safeParse(await req.json().catch(() => null));

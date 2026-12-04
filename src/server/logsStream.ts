@@ -7,10 +7,8 @@
  * - 容器切换：轮询运行状态，容器名变化 → 换 follow 句柄 + 发 container 元事件
  * - 无运行容器：发一次 waiting 元事件，只留 SSE 心跳，poll 到有容器再接入
  */
-import path from "node:path";
 import type { DockerAdapter } from "./adapters/types";
-import { createLogStore, type LogStore } from "./logStore";
-import { getConfigPath } from "./panelConfig";
+import type { LogStore } from "./logStore";
 import type { SseSession } from "./sse";
 
 /** 缓冲条目：行号（即 SSE id）+ 行文本 */
@@ -78,21 +76,8 @@ export function createLogBufferStore(
   };
 }
 
-/** 日志落盘目录：与 export/ 目录同级取法，对齐 snapshot.ts 的 getExportDir */
-function getLogsDir(): string {
-  return path.join(path.dirname(getConfigPath()), "logs");
-}
-
 /** 每次 attach 空缓冲回灌的历史行数上限 */
 const HISTORY_TAIL_LINES = 200;
-
-/** 磁盘旁路存储单例：写失败静默降级——落盘是锦上添花，不能拖垮日志流主路径 */
-const sharedDiskLogStore: LogStore = createLogStore(getLogsDir(), { failSilently: true });
-
-/** 模块级共享缓冲（route 默认使用，跨连接存活——Last-Event-ID 补发的数据源） */
-export const sharedLogBufferStore: LogBufferStore = createLogBufferStore(LOG_BUFFER_CAPACITY, {
-  diskStore: sharedDiskLogStore,
-});
 
 /** 运行中容器的最小快照（displayName 供 container 元事件展示） */
 export interface RunningContainerInfo {
@@ -111,9 +96,9 @@ export interface LogsStreamOptions {
   lastEventId?: number | string | null;
   /** 运行状态轮询间隔（毫秒）；route 用默认 2s，测试注入小值 */
   pollMs?: number;
-  /** 缓冲存储；缺省用模块级共享实例，测试注入独立实例避免串扰 */
-  store?: LogBufferStore;
-  /** 磁盘历史读取；缺省用模块级共享实例，测试注入假实现避免真实 IO */
+  /** 缓冲存储；route 注入进程级共享实例，测试注入独立实例 */
+  store: LogBufferStore;
+  /** 磁盘历史读取；未注入时只读取内存缓冲和实时日志 */
   diskStore?: Pick<LogStore, "tail">;
 }
 
@@ -128,9 +113,9 @@ export const LOGS_POLL_MS = 2_000;
 export function startLogsStream(
   session: SseSession,
   deps: LogsStreamDeps,
-  options: LogsStreamOptions = {},
+  options: LogsStreamOptions,
 ): LogsStreamHandle {
-  const { pollMs = LOGS_POLL_MS, store = sharedLogBufferStore, diskStore = sharedDiskLogStore } = options;
+  const { pollMs = LOGS_POLL_MS, store, diskStore } = options;
   /** let 而非常量：补发只在初始 attach 时消费一次，容器切换不重复补 */
   let lastEventId = options.lastEventId ?? null;
 
@@ -162,7 +147,7 @@ export function startLogsStream(
         }
       }
       lastEventId = null;
-    } else if (store.replay(container, 0).length === 0) {
+    } else if (diskStore && store.replay(container, 0).length === 0) {
       // 面板刚重启：内存环形缓冲从零开始，且客户端未带 Last-Event-ID（不是断线重连）。
       // 从磁盘回灌历史行作为一次性展示，不带 id，不参与 Last-Event-ID 补发语义。
       const history = await diskStore.tail(container, HISTORY_TAIL_LINES);

@@ -6,7 +6,9 @@ import {
   type RepoProfileExport,
 } from "@/core/yamlIo";
 import { ggufPathSchema, type DefaultConfig, type ModelConfig } from "@/core/schemas";
+import type { Scope } from "@/core/scopes";
 import { isValidBaseDir, isValidRepoId, repoTargetDir } from "@/lib/repo-path";
+import { assertContainerConfigWrite } from "./containerGuard";
 import { MAX_DIR_DEPTH } from "./fsScanner";
 import { createModelRepo } from "./repo/models";
 import { createPreset, listPresets } from "./repo/presets";
@@ -89,8 +91,10 @@ export interface ImportOutcome {
 }
 
 /** 写入默认配置；schema 不符抛 message 带字段路径的 Error（由路由转 400） */
-export function applyDefaults(db: Database.Database, defaults: DefaultConfig): void {
-  createModelRepo(db).setDefaultConfig(defaults);
+export function applyDefaults(db: Database.Database, defaults: DefaultConfig, scopes?: ReadonlySet<Scope>): void {
+  const repo = createModelRepo(db);
+  if (scopes) assertContainerConfigWrite(scopes, repo.getDefaultConfig().docker, defaults.docker);
+  repo.setDefaultConfig(defaults);
 }
 
 export interface ImportReposOutcome {
@@ -171,6 +175,7 @@ export function importModels(
   models: ModelConfig[],
   strategy: ImportStrategy,
   remap?: ImportRemap,
+  scopes?: ReadonlySet<Scope>,
 ): ImportOutcome {
   const repo = createModelRepo(db);
   const outcome: ImportOutcome = { imported: [], skipped: [], renamed: [], overwritten: [], warnings: [] };
@@ -195,9 +200,9 @@ export function importModels(
     repo.createNamespace(ns);
   }
 
-  const existing = repo.listModels().map((m) => m.name);
+  const existing = new Map(repo.listModels().map((m) => [m.name, m]));
   const conflicts = applyImportConflict(
-    existing,
+    [...existing.keys()],
     unique.map((m) => m.name),
     strategy,
   );
@@ -207,6 +212,11 @@ export function importModels(
       outcome.skipped.push(m.name);
       continue;
     }
+    const overwrite = conflicts.overwritten.includes(m.name);
+    if (scopes) {
+      const previous = overwrite ? existing.get(m.name)?.overrides.docker : undefined;
+      assertContainerConfigWrite(scopes, previous, m.overrides.docker);
+    }
     if (conflicts.renamed.has(m.name)) {
       const to = conflicts.renamed.get(m.name)!;
       repo.createModel({ ...m, name: to });
@@ -214,7 +224,7 @@ export function importModels(
       outcome.imported.push(to);
       continue;
     }
-    if (conflicts.overwritten.includes(m.name)) {
+    if (overwrite) {
       // 覆盖全部可编辑字段（name 为主键不可改，也无需改）
       repo.updateModel(m.name, {
         display_name: m.display_name,

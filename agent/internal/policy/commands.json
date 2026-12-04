@@ -1,0 +1,21 @@
+{
+  "presets": {
+    "nvidia_topo": ["nvidia-smi", "topo", "-m"],
+    "gpu_apps": ["nvidia-smi", "--query-compute-apps=gpu_uuid,pid,process_name,used_gpu_memory", "--format=csv,noheader,nounits"],
+    "cpu_numa": ["numactl", "--hardware"],
+    "mem_hugepages": ["cat", "/proc/meminfo"],
+    "disk_topology": ["lsblk", "-o", "NAME,TYPE,SIZE,ROTA,MODEL"],
+    "dmesg_gpu": ["dmesg", "--level=err,warn"],
+    "docker_ps": ["docker", "ps", "--filter", "label=llamapad.managed=true", "--format", "{{.ID}},{{.Names}},{{.Image}},{{.Status}}"]
+  },
+  "host": [
+    ["nvidia-smi"], ["nvidia-smi", "-q"], ["nvidia-smi", "-L"],
+    ["lsblk"], ["lspci"], ["lspci", "-nn"], ["numactl", "--show"]
+  ],
+  "both": [
+    ["lscpu"], ["lscpu", "-J"], ["free"], ["free", "-m"], ["free", "-h"],
+    ["df"], ["df", "-h"], ["uname"], ["uname", "-a"], ["uname", "-srm"],
+    ["uptime"], ["nproc"], ["cat", "/proc/meminfo"], ["cat", "/proc/cpuinfo"],
+    ["cat", "/proc/loadavg"], ["cat", "/proc/uptime"]
+  ]
+}

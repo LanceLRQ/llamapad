@@ -46,14 +46,14 @@ function recordEvent(kind: string, message: string): void {
 }
 
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   return NextResponse.json(getHfSettingsSnapshot());
 }
 
 export async function PUT(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const body = (await req.json().catch(() => null)) as {

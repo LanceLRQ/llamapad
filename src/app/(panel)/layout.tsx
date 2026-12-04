@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { RuntimeEventsWatcher } from "@/components/shell/runtime-events-watcher";
+import { ShellApprovalDrawer } from "@/components/shell/shell-approval-drawer";
 import { Sidebar } from "@/components/shell/sidebar";
 import { StatusBar } from "@/components/shell/status-bar";
 import {
@@ -66,6 +67,7 @@ export default async function PanelLayout({ children }: { children: ReactNode })
       </div>
       {/* 运行时坏消息（容器异常退出/启动失败）toast 化（UX P0 Task 9） */}
       <RuntimeEventsWatcher />
+      <ShellApprovalDrawer />
     </div>
   );
 }

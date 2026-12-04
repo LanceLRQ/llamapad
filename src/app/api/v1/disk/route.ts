@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
  * - totalBytes：statfs 所在文件系统容量；失败（含 models 根不存在）为 null
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const usage = await getDiskUsage(getPanelModelsRoot());

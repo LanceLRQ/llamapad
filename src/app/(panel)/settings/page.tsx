@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 import { Settings } from "lucide-react";
-import { getTranslations } from "next-intl/server";
+import { getNow, getTranslations } from "next-intl/server";
 
 import { PageHeader } from "@/components/shell/page-header";
 import { listApiTokens } from "@/server/auth";
 import { getDb } from "@/server/db";
 import { getHfSettingsSnapshot } from "@/server/hf/settings";
 import { getLlmSettings } from "@/server/llm/settings";
-import { getNamespaceService, getPanelModelsRoot } from "@/server/locators";
+import { getAgentHub, getNamespaceService, getPanelModelsRoot, getShellApprovalGateway } from "@/server/locators";
 import { getHostNetSettingsSnapshot } from "@/server/metrics/hostNetSettings";
 import { buildPickerFiles } from "@/server/pickerFiles";
 import { createModelRepo } from "@/server/repo/models";
@@ -19,10 +19,12 @@ import { resolveSettingsTab } from "@/lib/settings-tabs";
 import { AccountSection } from "./account-section";
 import { DoctorCard } from "./doctor-card";
 import { HfCard } from "./hf-card";
+import { HostAgentSection } from "./host-agent-section";
 import { HostNetCard } from "./host-net-card";
 import { ImageCard } from "./image-card";
 import { ImportExportCard } from "./import-export-card";
 import { LlmCard } from "./llm-card";
+import { McpGuideSection } from "./mcp-guide-section";
 import { NamespacesCard } from "./namespaces-card";
 import { PresetsCard } from "./presets-card";
 import { WebhooksCard } from "./webhooks-card";
@@ -118,10 +120,17 @@ export default async function SettingsPage({
       // 组要用，扫的又是上百 GB 量级的 models 目录树，不该在看别的组时也扫。
       // buildPickerFiles 顺带补齐每个 .gguf 候选的 mtpKind（任务 2），命中
       // gguf_meta 缓存后是纯读表，不是每次都重新解析
-      const pickerItems = buildPickerItems(await buildPickerFiles(getDb(), getPanelModelsRoot()));
+      const [pickerFiles, tokensAsOf] = await Promise.all([
+        buildPickerFiles(getDb(), getPanelModelsRoot()),
+        getNow(),
+      ]);
+      const pickerItems = buildPickerItems(pickerFiles);
+      const gateway = getShellApprovalGateway();
       cards = (
         <>
-          <AccountSection initialTokens={apiTokens} />
+          <AccountSection initialTokens={apiTokens} tokensAsOf={tokensAsOf.getTime()} />
+          <McpGuideSection />
+          <HostAgentSection initial={{ agents: getAgentHub().list(), leases: gateway.listLeases(), approvals: gateway.listApprovals({ limit: 15 }) }} />
           <ImportExportCard autoSnapshotInitial={autoSnapshot} pickerItems={pickerItems} />
         </>
       );

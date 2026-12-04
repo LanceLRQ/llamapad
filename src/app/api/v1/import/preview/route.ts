@@ -58,7 +58,7 @@ function isMissing(root: string, relPath: string | undefined): boolean {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const body = await req.json().catch(() => null);

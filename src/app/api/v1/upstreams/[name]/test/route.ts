@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
  * 启用的上游走 monitor.probeNow，结果同时更新存活状态；停用的上游只探测、不记状态。
  */
 export async function POST(req: Request, ctx: { params: Promise<{ name: string }> }): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const { name } = await ctx.params;

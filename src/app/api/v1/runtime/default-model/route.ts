@@ -28,7 +28,7 @@ export const dynamic = "force-dynamic";
 const bodySchema = z.strictObject({ model: z.string().min(1) });
 
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const relay = await loadRelayContext(getDb(), getRuntimeService(), getUpstreamMonitor());
@@ -42,7 +42,7 @@ export async function GET(req: Request): Promise<Response> {
 }
 
 export async function PUT(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "tune" });
   if (auth instanceof Response) return auth;
 
   const parsed = bodySchema.safeParse(await req.json().catch(() => null));

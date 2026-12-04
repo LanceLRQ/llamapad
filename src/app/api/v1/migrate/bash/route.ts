@@ -4,8 +4,9 @@ import path from "node:path";
 import type { DefaultConfig, ModelConfig } from "@/core/schemas";
 import { fromBashDefaultYaml, fromBashYaml } from "@/core/yamlIo";
 import { requireAuth } from "@/server/auth";
+import { ContainerConfigWriteError } from "@/server/containerGuard";
 import { getDb } from "@/server/db";
-import { applyDefaults, importModels, type ImportOutcome } from "@/server/importService";
+import { applyDefaults, importModels } from "@/server/importService";
 import { maybeAutoSnapshot } from "@/server/snapshot";
 
 export const runtime = "nodejs";
@@ -73,7 +74,7 @@ function parseBashFile(file: { name: string; content: string }):
 }
 
 export async function POST(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const body = await req.json().catch(() => null);
@@ -105,18 +106,11 @@ export async function POST(req: Request): Promise<Response> {
       else models.push(parsed.model);
     }
 
-    let defaultsApplied = false;
-    if (defaultsToApply) {
-      applyDefaults(db, defaultsToApply);
-      defaultsApplied = true;
-    }
-    const outcome: ImportOutcome = models.length > 0 ? importModels(db, models, strategy) : {
-      imported: [],
-      skipped: [],
-      renamed: [],
-      overwritten: [],
-      warnings: [],
-    };
+    const outcome = db.transaction(() => {
+      if (defaultsToApply) applyDefaults(db, defaultsToApply, auth.scopes);
+      return importModels(db, models, strategy, undefined, auth.scopes);
+    })();
+    const defaultsApplied = defaultsToApply !== null;
 
     recordEvent(
       "config.migrate",
@@ -125,6 +119,7 @@ export async function POST(req: Request): Promise<Response> {
     maybeAutoSnapshot(db); // 配置已变更：自动快照（失败仅 warn）
     return NextResponse.json({ ...outcome, warnings: [...warnings, ...outcome.warnings], defaultsApplied });
   } catch (error) {
+    if (error instanceof ContainerConfigWriteError) return error.response;
     // 单文件解析/校验失败（message 已带文件名与字段路径）→ 400
     return NextResponse.json({ error: (error as Error).message }, { status: 400 });
   }

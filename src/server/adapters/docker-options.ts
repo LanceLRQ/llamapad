@@ -21,7 +21,7 @@ import type { ContainerSpec } from "./types";
  */
 
 /** GPU 字符串 → HostConfig.DeviceRequests；"none" 返回 undefined（不设键） */
-function deviceRequests(gpu: string): dockerode.DeviceRequest[] | undefined {
+export function deviceRequests(gpu: string): dockerode.DeviceRequest[] | undefined {
   if (gpu === "none") return undefined;
   if (gpu === "all") {
     return [{ Driver: "", Count: -1, Capabilities: [["gpu"]] }];

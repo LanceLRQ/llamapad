@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
  * 目录名单，没必要为此多算一遍全部文件的引用计数。
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const folders = scanTree(getPanelModelsRoot()).map((g) => g.folder);
@@ -44,7 +44,7 @@ const createBodySchema = z.strictObject({
 });
 
 export async function POST(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "files_write" });
   if (auth instanceof Response) return auth;
 
   const body = await req.json().catch(() => null);

@@ -183,6 +183,70 @@
     "submitSetup": "保存并进入",
     "submitting": "提交中…"
   },
+  "hostAgent": {
+    "title": "Host Agent 与远程执行",
+    "pair": "生成配对码",
+    "pairExpires": "配对码有效至 {time}",
+    "copyInstall": "复制安装命令",
+    "agents": "已配对 Agent",
+    "noAgents": "暂无已配对的 Agent",
+    "lastSeen": "上次心跳 {time}",
+    "agentStatus": {
+      "online": "在线",
+      "offline": "离线"
+    },
+    "modes": {
+      "approval": "分级审批",
+      "full_access": "免审批"
+    },
+    "disconnect": "立即断开",
+    "revoke": "吊销",
+    "revokeTitle": "吊销 {name}？",
+    "revokeDescription": "此操作会立即断开 Agent，移除它的凭据、审批记录和租约。重新连接需要配对。",
+    "leases": "活跃租约",
+    "noLeases": "暂无活跃租约",
+    "tuningWindow": "临时调优窗口",
+    "sessionActor": "面板会话",
+    "revokeLease": "提前吊销",
+    "audit": "最近审批与执行",
+    "noAudit": "暂无执行记录",
+    "selected": "已允许",
+    "truncated": "输出已截断",
+    "approvalTitle": "远程执行审批",
+    "pendingCount": "{count} 项待审批",
+    "expiresAt": "{time} 到期",
+    "targets": {
+      "host": "宿主机"
+    },
+    "steps": "选择允许执行的步骤",
+    "tiers": {
+      "tier0_readonly": "Tier 0 · 只读",
+      "tier1_reversible": "Tier 1 · 可逆",
+      "tier2_high_risk": "Tier 2 · 高风险",
+      "hard_deny": "禁止执行"
+    },
+    "approveOnce": "允许本次",
+    "approveSimilar": "允许同类 30 分钟",
+    "approveWindow": "开启 15 分钟调优窗口",
+    "rejectNote": "拒绝留言（可选）",
+    "reject": "拒绝",
+    "approvalOffline": "Agent 已离线，重新连接后可以批准。",
+    "requestFailed": "操作失败，请重试。",
+    "cancel": "取消",
+    "status": {
+      "pending": "待审批",
+      "rejected": "已拒绝",
+      "expired": "已过期",
+      "approved": "已批准",
+      "auto_full_access": "免审批放行",
+      "auto_readonly": "只读放行",
+      "auto_lease": "租约放行",
+      "completed": "执行成功",
+      "failed": "执行失败",
+      "canceled": "已取消",
+      "timed_out": "执行超时"
+    }
+  },
   "pages": {
     "startProgress": {
       "titleStarting": "正在启动 {name}",
@@ -1474,11 +1538,47 @@
       "errorRequest": "请求失败，请稍后重试",
       "errorNetwork": "网络错误，请检查面板服务后重试",
       "accountTitle": "账号与安全",
+      "mcpGuide": {
+        "title": "AI / MCP 接入引导",
+        "scopeHint": "调优建议签发「{preset}」Token（read + tune）。在本地配置中将 {token} 替换为签发的 Token。",
+        "clientLabel": "MCP 客户端",
+        "stdioLabel": "stdio 桥接",
+        "copyConfig": "复制配置",
+        "hints": {
+          "claude": "合并到用户配置 ~/.claude.json。",
+          "cursor": "合并到 ~/.cursor/mcp.json。",
+          "antigravity": "在 MCP Servers 中打开原始配置，合并到 mcp_config.json。",
+          "stdio": "需要 Node.js 20+。将脚本路径换成客户端所在机器上的绝对路径。"
+        }
+      },
       "tokenListTitle": "API Token",
       "tokenListHint": "供外部程序调用面板 API（Authorization: Bearer）。签发时可选择是否保存明文，保存后可随时在下方列表展开查看与复制。",
       "tokenColName": "名称",
       "tokenColSecret": "密钥",
       "tokenColCreated": "签发时间",
+      "tokenColScopes": "作用域",
+      "tokenColExpires": "过期时间",
+      "tokenColLastUsed": "最近使用",
+      "tokenExpiryLabel": "有效期",
+      "tokenExpiryDays": "{days} 天",
+      "tokenNeverExpires": "永不过期",
+      "tokenExpired": "已过期",
+      "tokenNeverUsed": "未使用",
+      "tokenScopePresets": {
+        "readonly": "只读",
+        "ai_tuner": "AI 调优",
+        "full_ops": "完整运维",
+        "admin": "管理员"
+      },
+      "tokenScopes": {
+        "read": "读取",
+        "tune": "调优",
+        "ops": "运维",
+        "files_write": "文件写入",
+        "container_admin": "容器管理",
+        "shell": "Shell"
+      },
+      "tokenShellRisk": "Shell 属于高危权限，仅在客户端确需执行 Shell 命令时启用。",
       "tokenUnnamed": "未命名",
       "tokenPlainUnavailable": "未保存明文（未勾选保存，或早于该功能签发），如需请吊销重发",
       "tokenCreatePlaceholder": "用途备注（如 dsh-plugin）",
@@ -1714,6 +1814,7 @@
         "tokenPlaceholderWecom": "机器人 key（可留空，已含在 URL 中则忽略）",
         "kindsLabel": "订阅事件",
         "kindDownload": "下载",
+        "kindShellApproval": "远程执行审批",
         "kindModel": "模型启停",
         "kindAuth": "登录鉴权",
         "kindNamespace": "命名空间",

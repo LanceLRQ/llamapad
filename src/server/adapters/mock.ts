@@ -118,8 +118,8 @@ export function createMockDockerAdapter(): MockDockerAdapter {
   /** 拉取成功登记的本地镜像（M5 镜像管理，key = pullImage 收到的 image 字符串） */
   const images = new Map<string, ImageInfo>();
 
-  function get(name: string): MockContainer | undefined {
-    return containers.get(name);
+  function get(nameOrId: string): MockContainer | undefined {
+    return containers.get(nameOrId) ?? [...containers.values()].find(({ id }) => id === nameOrId);
   }
 
   return {
@@ -133,6 +133,10 @@ export function createMockDockerAdapter(): MockDockerAdapter {
 
     async inspectMounts(nameOrId) {
       return mounts.get(nameOrId) ?? null;
+    },
+
+    async runOneShot() {
+      return { exitCode: 0, stdout: '[{"mock":true}]', stderr: "", timedOut: false };
     },
 
     async start(spec, hooks) {
@@ -172,6 +176,8 @@ export function createMockDockerAdapter(): MockDockerAdapter {
         state: "running",
         startedAt: container.startedAt,
         labels: container.spec.labels,
+        args: container.spec.args,
+        gpu: container.spec.gpu,
       };
     },
 

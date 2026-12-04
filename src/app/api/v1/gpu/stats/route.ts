@@ -29,7 +29,7 @@ export const dynamic = "force-dynamic";
  * 常驻流未开启/尚未产出时自然回退到原有的 5s ring 值。
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const collector = getMetricsCollector(); // 确保采集心跳在跑（幂等单例）

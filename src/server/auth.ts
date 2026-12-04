@@ -7,6 +7,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { promisify } from "node:util";
+import { ALL_SCOPES, expandScopes, LEGACY_TOKEN_SCOPES, parseStoredScopes, type Scope } from "@/core/scopes";
 
 import { recordEvent } from "./events";
 
@@ -128,6 +129,9 @@ export interface IssueApiTokenOptions {
    *  false 时 token_plain 写 NULL，签发响应仍会一次性返回明文，但之后无从再查看，
    *  只能吊销重发。必填不设缺省：存不存明文是用户的选择，调用方必须显式表态。 */
   storePlain: boolean;
+  scopes?: Scope[];
+  /** Unix 毫秒，null 表示永不过期。 */
+  expiresAt?: number | null;
 }
 
 /** 签发 API token 并入库（sha256 哈希 + 明文尾 4 位 + 视 storePlain 而定的明文）；
@@ -140,8 +144,17 @@ export function issueApiToken(
 ): string {
   const token = generateApiToken();
   db.prepare(
-    "INSERT INTO api_tokens(token_hash, name, created_at, token_tail, token_plain) VALUES (?, ?, ?, ?, ?)",
-  ).run(hashToken(token), name, Date.now(), token.slice(-4), options.storePlain ? token : null);
+    `INSERT INTO api_tokens(token_hash, name, created_at, token_tail, token_plain, scopes, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    hashToken(token),
+    name,
+    Date.now(),
+    token.slice(-4),
+    options.storePlain ? token : null,
+    JSON.stringify(options.scopes ?? LEGACY_TOKEN_SCOPES),
+    options.expiresAt ?? null,
+  );
   return token;
 }
 
@@ -165,6 +178,9 @@ export interface ApiTokenRow {
    *  签发的行 tail 非空但没有 token_plain，不能用 tail 是否为空来判定能不能查看，
    *  必须单独看 token_plain 是否为 NULL。 */
   hasPlain: boolean;
+  scopes: Scope[];
+  expiresAt: string | null;
+  lastUsedAt: string | null;
 }
 
 /** 列表接口/SSR 装配继续不带明文——按需取（设置页展开时单独 GET 一行）而非在这里
@@ -174,7 +190,9 @@ export interface ApiTokenRow {
 export function listApiTokens(db: Database.Database): ApiTokenRow[] {
   const rows = db
     .prepare(
-      "SELECT id, name, created_at, token_tail, token_plain IS NOT NULL AS has_plain FROM api_tokens ORDER BY id DESC",
+      `SELECT id, name, created_at, token_tail, token_plain IS NOT NULL AS has_plain,
+              scopes, expires_at, last_used_at
+       FROM api_tokens ORDER BY id DESC`,
     )
     .all() as {
     id: number;
@@ -182,6 +200,9 @@ export function listApiTokens(db: Database.Database): ApiTokenRow[] {
     created_at: number;
     token_tail: string | null;
     has_plain: number;
+    scopes: string | null;
+    expires_at: number | null;
+    last_used_at: number | null;
   }[];
   return rows.map((r) => ({
     id: r.id,
@@ -189,6 +210,9 @@ export function listApiTokens(db: Database.Database): ApiTokenRow[] {
     createdAt: new Date(r.created_at).toISOString(),
     tail: r.token_tail ?? "",
     hasPlain: r.has_plain === 1,
+    scopes: parseStoredScopes(r.scopes),
+    expiresAt: r.expires_at === null ? null : new Date(r.expires_at).toISOString(),
+    lastUsedAt: r.last_used_at === null ? null : new Date(r.last_used_at).toISOString(),
   }));
 }
 
@@ -203,9 +227,16 @@ export interface RequireAuthOptions {
   /** 是否接受 Authorization: Bearer API token；默认 true。
    *  签发 API token 的路由传 false，避免持有泄漏 token 者自我续命（token 生 token）。 */
   allowBearer?: boolean;
+  requiredScope?: Scope;
 }
 
-export type RequireAuthResult = { ok: true } | Response;
+export type RequireAuthResult = {
+  ok: true;
+  kind: "session" | "token";
+  tokenId?: number;
+  tokenName?: string | null;
+  scopes: ReadonlySet<Scope>;
+} | Response;
 
 /** 从 Request 的 Cookie 头取指定 cookie（不引入 next/headers，保持可独立单测） */
 function getCookie(req: Request, name: string): string | null {
@@ -231,21 +262,22 @@ function unauthorized(): Response {
 
 /**
  * 路由统一鉴权入口：
- * 1) Cookie `llamapad_session` 含合法未过期 session（secret 经 getOrCreateSessionSecret(db) 取/建）→ ok
- * 2) Authorization: Bearer lp_xxx 的 sha256 存在于 api_tokens → ok（allowBearer:false 时跳过）
- * 3) 其余一律 401 JSON { error: "unauthorized" }
+ * 合法 session 拥有全部权限。Bearer 校验 token 的有效期与所需权限，
+ * 成功后限频记录最近使用时间。allowBearer:false 时只接受 session。
  */
 export async function requireAuth(
   req: Request,
   db: Database.Database,
   options: RequireAuthOptions = {},
 ): Promise<RequireAuthResult> {
-  const { allowBearer = true } = options;
+  const { allowBearer = true, requiredScope } = options;
 
   const sessionToken = getCookie(req, SESSION_COOKIE);
   if (sessionToken) {
     const secret = getOrCreateSessionSecret(db);
-    if (verifySession(sessionToken, secret)) return { ok: true };
+    if (verifySession(sessionToken, secret)) {
+      return { ok: true, kind: "session", scopes: new Set(ALL_SCOPES) };
+    }
   }
 
   if (allowBearer) {
@@ -253,9 +285,30 @@ export async function requireAuth(
     const match = authorization ? /^Bearer\s+(\S+)$/i.exec(authorization) : null;
     if (match) {
       const row = db
-        .prepare("SELECT id FROM api_tokens WHERE token_hash = ?")
-        .get(hashToken(match[1]));
-      if (row) return { ok: true };
+        .prepare("SELECT id, name, scopes, expires_at, last_used_at FROM api_tokens WHERE token_hash = ?")
+        .get(hashToken(match[1])) as {
+          id: number;
+          name: string | null;
+          scopes: string | null;
+          expires_at: number | null;
+          last_used_at: number | null;
+        } | undefined;
+      if (row) {
+        const now = Date.now();
+        if (row.expires_at !== null && row.expires_at <= now) {
+          return Response.json({ error: "token_expired" }, { status: 401 });
+        }
+        const scopes = expandScopes(parseStoredScopes(row.scopes));
+        if (requiredScope !== undefined && !scopes.has(requiredScope)) {
+          return Response.json({ error: "forbidden", requiredScope }, { status: 403 });
+        }
+        const cutoff = now - 60_000;
+        if (row.last_used_at === null || row.last_used_at < cutoff) {
+          db.prepare("UPDATE api_tokens SET last_used_at = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?)")
+            .run(now, row.id, cutoff);
+        }
+        return { ok: true, kind: "token", tokenId: row.id, tokenName: row.name, scopes };
+      }
     }
   }
 

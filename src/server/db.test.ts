@@ -197,11 +197,14 @@ describe("migration v4：api_tokens 补 token_tail", () => {
     expect(legacy.token_tail).toBeNull();
   });
 
-  it("全新库迁移后 api_tokens 列齐（含 token_tail）", () => {
+  it("全新库迁移后 api_tokens 列齐（含 v25 的作用域和时间）", () => {
     const db = openDb(":memory:");
     runMigrations(db);
     const cols = (db.prepare("PRAGMA table_info(api_tokens)").all() as { name: string }[]).map((r) => r.name);
-    const expected = ["id", "token_hash", "name", "created_at", "token_tail", "token_plain"];
+    const expected = [
+      "id", "token_hash", "name", "created_at", "token_tail", "token_plain",
+      "scopes", "expires_at", "last_used_at",
+    ];
     expect([...cols].sort()).toEqual([...expected].sort()); // 集合相等（不关心顺序）
     expect(cols).toHaveLength(expected.length); // 且无多余列
   });

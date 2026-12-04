@@ -40,7 +40,7 @@ export async function POST(
   req: Request,
   ctx: { params: Promise<{ name: string }> },
 ): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "tune" });
   if (auth instanceof Response) return auth;
 
   const { name } = await ctx.params;

@@ -46,7 +46,7 @@ export interface RunsRepo {
   /** 全部悬空 run，按 started_at 降序（面板重启对账用） */
   listOpenRuns(): RunRecord[];
   /** 倒序（按 started_at）列出最近的 run */
-  listRuns(limit: number): RunRecord[];
+  listRuns(limit: number, model?: string): RunRecord[];
   /** 该模型历史净增量显存峰值 max(peak - baseline)；只统计两列都非 NULL 的行；无有效样本 → null */
   peakNetMibFor(model: string): number | null;
   /** 该模型参与 preflight 统计的历史 run 数；筛选条件须与 peakNetMibFor 完全一致，否则 UI 展示的次数与峰值来源对不上 */
@@ -74,6 +74,7 @@ export function createRunsRepo(
     "SELECT * FROM runs WHERE ended_at IS NULL ORDER BY started_at DESC, id DESC",
   );
   const listRunsStmt = db.prepare("SELECT * FROM runs ORDER BY started_at DESC LIMIT ?");
+  const listModelRunsStmt = db.prepare("SELECT * FROM runs WHERE model = ? ORDER BY started_at DESC, id DESC LIMIT ?");
   const peakNetMibForStmt = db.prepare(`
     SELECT MAX(peak_gpu_mem_mib - baseline_gpu_mem_mib) AS peak_net
     FROM runs
@@ -105,8 +106,8 @@ export function createRunsRepo(
       return listOpenRunsStmt.all() as RunRecord[];
     },
 
-    listRuns(limit) {
-      return listRunsStmt.all(limit) as RunRecord[];
+    listRuns(limit, model) {
+      return (model === undefined ? listRunsStmt.all(limit) : listModelRunsStmt.all(model, limit)) as RunRecord[];
     },
 
     peakNetMibFor(model) {

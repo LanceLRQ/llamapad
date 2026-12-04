@@ -43,7 +43,7 @@ export const dynamic = "force-dynamic";
  *   一律按不启用处理，此时不追加 busy 字段
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const params = new URL(req.url).searchParams;

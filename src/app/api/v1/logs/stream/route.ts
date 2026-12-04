@@ -1,7 +1,7 @@
 import { requireAuth } from "@/server/auth";
 import { getDb } from "@/server/db";
-import { sharedLogBufferStore, startLogsStream } from "@/server/logsStream";
-import { getRuntimeService, getSharedDockerAdapter } from "@/server/locators";
+import { startLogsStream } from "@/server/logsStream";
+import { getLogBufferStore, getLogStore, getRuntimeService, getSharedDockerAdapter } from "@/server/locators";
 import { decorateRuntimeStatus } from "@/server/modelsView";
 import { sseResponse } from "@/server/sse";
 
@@ -24,10 +24,10 @@ export const dynamic = "force-dynamic";
  * waiting，容器出现后自动接入）；不传则跟随默认模型。
  *
  * 断线重连：EventSource 自动带 Last-Event-ID 重放请求头 → 服务端先补发
- * 缓冲中 id 之后的行（模块级共享缓冲，每容器最近 500 行）再接实时。
+ * 缓冲中 id 之后的行（进程级共享缓冲，每容器最近 500 行）再接实时。
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const db = getDb();
@@ -52,7 +52,7 @@ export async function GET(req: Request): Promise<Response> {
             : null;
         },
       },
-      { lastEventId, store: sharedLogBufferStore },
+      { lastEventId, store: getLogBufferStore(), diskStore: getLogStore() },
     );
 
     // 客户端断开（EventSource.close / 连接重置）：停 follow 句柄与轮询；

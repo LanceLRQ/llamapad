@@ -26,7 +26,7 @@ export const dynamic = "force-dynamic";
  * 启动钩子；后续请求命中单例无额外开销。
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const searchParams = new URL(req.url).searchParams;

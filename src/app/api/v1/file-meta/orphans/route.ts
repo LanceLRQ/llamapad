@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
  * 不级联影响模型配置——孤儿定义纯粹是 file_meta 行自身，与是否还有模型引用无关。
  */
 export async function DELETE(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const db = getDb();

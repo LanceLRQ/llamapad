@@ -47,7 +47,7 @@ function errorResponse(error: FileApiError): NextResponse {
 }
 
 export async function DELETE(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "files_write" });
   if (auth instanceof Response) return auth;
 
   const body = await req.json().catch(() => null);

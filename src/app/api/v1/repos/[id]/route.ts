@@ -26,7 +26,7 @@ export async function DELETE(
   req: Request,
   ctx: { params: Promise<{ id: string }> },
 ): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const { id } = await ctx.params;
@@ -42,6 +42,9 @@ export async function DELETE(
   const parsed = deleteBodySchema.safeParse(body ?? {});
   if (!parsed.success) {
     return NextResponse.json({ error: "invalid_body" }, { status: 400 });
+  }
+  if (parsed.data.deleteFiles && !auth.scopes.has("files_write")) {
+    return NextResponse.json({ error: "forbidden", requiredScope: "files_write" }, { status: 403 });
   }
 
   const db = getDb();

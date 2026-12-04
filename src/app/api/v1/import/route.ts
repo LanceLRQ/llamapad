@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { fromBashYaml, fromExportYaml } from "@/core/yamlIo";
 import { requireAuth } from "@/server/auth";
+import { ContainerConfigWriteError } from "@/server/containerGuard";
 import { getDb } from "@/server/db";
 import { applyDefaults, importModels, importPresets, importRepos } from "@/server/importService";
 import { getPanelModelsRoot } from "@/server/locators";
@@ -63,7 +64,7 @@ function recordEvent(kind: string, message: string): void {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const body = await req.json().catch(() => null);
@@ -97,8 +98,8 @@ export async function POST(req: Request): Promise<Response> {
       // INSERT/UPDATE），不存在嵌套冲突。
       const { outcome, reposOutcome, presetsOutcome } = db.transaction(() => {
         // 全量格式：defaults 一并恢复（缺失空间由 importModels 自动补建）
-        applyDefaults(db, bundle.defaults);
-        const outcome = importModels(db, bundle.models, strategy, remap);
+        applyDefaults(db, bundle.defaults, auth.scopes);
+        const outcome = importModels(db, bundle.models, strategy, remap, auth.scopes);
         // 仓库档案（I8 修复）：repos 段可选，早于该字段的导出文件没有，兼容传空数组
         const reposOutcome = importRepos(db, getPanelModelsRoot(), bundle.repos ?? []);
         // 参数预设：presets 段可选，早于该字段的导出文件没有（undefined 当空批）
@@ -127,11 +128,12 @@ export async function POST(req: Request): Promise<Response> {
     }
 
     const { model, warnings } = fromBashYaml(content);
-    const outcome = importModels(db, [model], strategy, remap);
+    const outcome = db.transaction(() => importModels(db, [model], strategy, remap, auth.scopes))();
     recordEvent("config.import", `导入 bash 模型 ${model.name}（落 main 空间）`);
     maybeAutoSnapshot(db);
     return NextResponse.json({ ...outcome, warnings: [...warnings, ...outcome.warnings], defaultsApplied: false });
   } catch (error) {
+    if (error instanceof ContainerConfigWriteError) return error.response;
     // YAML 解析失败 / schema 校验失败（message 带字段路径）→ 400
     return NextResponse.json({ error: (error as Error).message }, { status: 400 });
   }

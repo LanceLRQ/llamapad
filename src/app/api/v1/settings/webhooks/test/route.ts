@@ -18,7 +18,7 @@ export const dynamic = "force-dynamic";
  * 回显响应体等于给了一个通用的服务端出站探测器）。
  */
 export async function POST(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const body = (await req.json().catch(() => null)) as { id?: string } | null;

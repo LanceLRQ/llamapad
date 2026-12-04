@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
  * - refs：引用该文件的配置数（精确 + glob 展开，见 filesApi.getFilesTree）
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const tree = getFilesTree(getDb(), getPanelModelsRoot());

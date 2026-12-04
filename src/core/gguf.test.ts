@@ -15,6 +15,26 @@ describe("parseGguf", () => {
       version: 3, architecture: "llama", blockCount: 32, tensorCount: 0, splitTensorsTotal: null,
       nextnPredictLayers: null, contextLength: 8192, fileType: 15, chatTemplate: null, truncated: false,
       isLoraAdapter: false,
+      embeddingLength: null, headCount: null, headCountKv: null, keyLength: null, valueLength: null,
+      expertCount: null, expertUsedCount: null,
+    });
+  });
+
+  it("读取所属架构的注意力维度和专家数", async () => {
+    const meta = await parseGguf(bufferReader(buildGguf([
+      ["llama.attention.head_count", { t: 4, v: 64 }],
+      ["general.architecture", { t: 8, v: "qwen3moe" }],
+      ["qwen3moe.embedding_length", { t: 4, v: 2048 }],
+      ["qwen3moe.attention.head_count", { t: 4, v: 32 }],
+      ["qwen3moe.attention.head_count_kv", { t: 4, v: 4 }],
+      ["qwen3moe.attention.key_length", { t: 4, v: 80 }],
+      ["qwen3moe.attention.value_length", { t: 4, v: 96 }],
+      ["qwen3moe.expert_count", { t: 4, v: 128 }],
+      ["qwen3moe.expert_used_count", { t: 4, v: 8 }],
+    ])));
+    expect(meta).toMatchObject({
+      embeddingLength: 2048, headCount: 32, headCountKv: 4, keyLength: 80, valueLength: 96,
+      expertCount: 128, expertUsedCount: 8,
     });
   });
 

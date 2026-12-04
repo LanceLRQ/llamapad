@@ -1,9 +1,12 @@
-import { PassThrough, Readable } from "node:stream";
+import { addAbortSignal, PassThrough, Readable } from "node:stream";
+import { text as readStreamText } from "node:stream/consumers";
 import type dockerode from "dockerode";
 import Docker from "dockerode";
 import { LineSplitter } from "../../core/line-splitter";
 import type { PullFrame } from "../../core/pull-progress";
-import { buildCreateOptions } from "./docker-options";
+import { buildContainerEnv } from "../../lib/gpu-visibility";
+import type { DockerHardwareInfo } from "../hardwareProbe";
+import { buildCreateOptions, deviceRequests } from "./docker-options";
 import type {
   ContainerMount,
   ContainerSpec,
@@ -141,20 +144,23 @@ interface Demuxed {
  * 永不 reject：流 end/close/error 或 settleMs 超时都视为收完（保留已收数据）。
  * 最后等一个 setImmediate，让 PassThrough 队列里最后的 data 事件派发完。
  */
-function demuxToString(docker: Docker, stream: NodeJS.ReadableStream, settleMs: number): Promise<Demuxed> {
+function demuxToString(docker: Docker, stream: NodeJS.ReadableStream, settleMs?: number): Promise<Demuxed> {
   const out = new PassThrough();
   const errOut = new PassThrough();
   let stdout = "";
   let stderr = "";
-  out.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
-  errOut.on("data", (chunk: Buffer) => (stderr += chunk.toString("utf8")));
-  docker.modem.demuxStream(stream, out, errOut);
+  out.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+  errOut.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
   return new Promise<Demuxed>((resolve) => {
-    const done = () => resolve({ stdout, stderr });
-    stream.on("end", done);
-    stream.on("close", done);
-    stream.on("error", done);
-    setTimeout(done, settleMs);
+    const done = () => {
+      clearTimeout(timer);
+      resolve({ stdout, stderr });
+    };
+    const timer = settleMs === undefined ? undefined : setTimeout(done, settleMs);
+    stream.once("end", done);
+    stream.once("close", done);
+    stream.once("error", done);
+    docker.modem.demuxStream(stream, out, errOut);
   }).then(async (result) => {
     await new Promise((resolve) => setImmediate(resolve));
     return result;
@@ -176,6 +182,7 @@ interface LogCapture {
 export interface DockerodeAdapter extends DockerAdapter {
   readonly kind: "dockerode";
   readonly socketPath: string;
+  hardwareInfo(): Promise<DockerHardwareInfo>;
 }
 
 /** 类型守卫：区分真实 dockerode 适配器与 mock（mock 无 kind 标记） */
@@ -227,7 +234,7 @@ export function createDockerodeAdapter(socketPath?: string): DockerodeAdapter {
     onProgress?: (frame: PullFrame) => void,
     signal?: AbortSignal,
   ): Promise<void> {
-    const stream = await docker.pull(image);
+    const stream = signal ? await docker.pull(image, { abortSignal: signal }) : await docker.pull(image);
     const destroy = () => (stream as { destroy?: (err?: Error) => void }).destroy?.(new Error("拉取已中止"));
     if (signal?.aborted) destroy();
     const onAbort = () => destroy();
@@ -344,6 +351,78 @@ export function createDockerodeAdapter(socketPath?: string): DockerodeAdapter {
     kind: "dockerode",
     socketPath: resolved,
 
+    async hardwareInfo() {
+      const info = await docker.info();
+      return {
+        serverVersion: info.ServerVersion, operatingSystem: info.OperatingSystem, architecture: info.Architecture,
+        kernelVersion: info.KernelVersion, defaultRuntime: info.DefaultRuntime,
+        runtimes: Object.keys(info.Runtimes ?? {}).sort(),
+      };
+    },
+
+    async runOneShot(spec) {
+      const timeout = AbortSignal.timeout(spec.timeoutMs);
+      const controller = new AbortController();
+      const signal = AbortSignal.any([timeout, controller.signal]);
+      const create = () => docker.createContainer({
+        Image: spec.image,
+        Entrypoint: ["llama-bench"],
+        Cmd: spec.args,
+        Env: buildContainerEnv(["PATH=/app:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"], spec.gpu),
+        Healthcheck: { Test: ["NONE"] },
+        Tty: false,
+        HostConfig: {
+          AutoRemove: true,
+          Mounts: [{ Type: "bind", Source: spec.modelsHostPath, Target: "/models", ReadOnly: true }],
+          DeviceRequests: deviceRequests(spec.gpu),
+          NetworkMode: "none",
+        },
+        abortSignal: signal,
+      });
+      let container: dockerode.Container | undefined;
+      let capture: Promise<Demuxed> | undefined;
+      let completed = false;
+      try {
+        container = await create().catch(async (error: unknown) => {
+          if (!isStatus(error, 404)) throw error;
+          await pullImage(spec.image, undefined, signal);
+          return create();
+        });
+        const job = container;
+        const attached = await job.attach({ stream: true, stdout: true, stderr: true, hijack: true, abortSignal: signal });
+        if (!(attached instanceof Readable)) throw new Error("Docker attach 未返回可读流");
+        capture = demuxToString(docker, addAbortSignal(signal, attached));
+
+        // /wait 先发响应头确认注册，再等 AutoRemove。普通 wait() 要等到响应体结束才返回。
+        const status = await new Promise<Readable>((resolve, reject) => {
+          job.modem.dial({
+            path: `/containers/${job.id}/wait?`, method: "POST", options: { condition: "removed" },
+            isStream: true, abortSignal: signal, statusCodes: { 200: true, 404: "no such container", 500: "server error" },
+          }, (error: Error | null, stream: Readable) => error ? reject(error) : resolve(stream));
+        });
+        const [, rawExit, output] = await Promise.all([
+          job.start({ abortSignal: signal }),
+          readStreamText(addAbortSignal(signal, status)),
+          capture,
+        ]);
+        const exit = JSON.parse(rawExit) as { StatusCode: number; Error?: { Message?: string } };
+        if (exit.Error?.Message) throw new Error(exit.Error.Message);
+        completed = true;
+        return { ...output, exitCode: exit.StatusCode, timedOut: false };
+      } catch (error) {
+        if (!timeout.aborted) throw error;
+        const output = await capture ?? { stdout: "", stderr: "" };
+        return { ...output, exitCode: 137, timedOut: true };
+      } finally {
+        controller.abort();
+        if (container && !completed) {
+          await container.remove({ force: true }).catch((error: unknown) => {
+            if (!isStatus(error, 404)) throw error;
+          });
+        }
+      }
+    },
+
     async start(spec, hooks) {
       // recreate 语义：同名旧实例先强制移除
       await removeIfExists(spec.name);
@@ -407,12 +486,17 @@ export function createDockerodeAdapter(socketPath?: string): DockerodeAdapter {
     async status(name) {
       const info = await inspectOrNull(name);
       if (!info) return null;
+      const requested = info.HostConfig.DeviceRequests?.find((device) =>
+        device.Capabilities?.some((group) => group.includes("gpu")),
+      );
       return {
         name: info.Name.replace(/^\//, ""),
         id: info.Id.slice(0, 12),
         state: info.State.Running ? "running" : info.State.Status === "created" ? "created" : "exited",
         startedAt: info.State.StartedAt || null,
         labels: info.Config.Labels ?? {},
+        args: info.Config.Cmd ?? [],
+        gpu: requested?.DeviceIDs?.length ? `device=${requested.DeviceIDs.join(",")}` : requested ? "all" : "none",
       };
     },
 

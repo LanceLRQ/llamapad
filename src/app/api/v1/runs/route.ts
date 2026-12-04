@@ -17,7 +17,7 @@ const MAX_LIMIT = 100;
  * 辅助展示接口，不值得因为一个查询参数格式问题就让整块历史区块渲染失败。
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const raw = new URL(req.url).searchParams.get("limit");

@@ -20,7 +20,7 @@ const MAX_LIMIT = 100;
  * 响应：`{ events: [{ id, ts, kind, message }] }`
  */
 export async function GET(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "read" });
   if (auth instanceof Response) return auth;
 
   const params = new URL(req.url).searchParams;

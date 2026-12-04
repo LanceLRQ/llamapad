@@ -1,0 +1,8 @@
+{
+  "name": "llamapad-mcp-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "bin": { "llamapad-mcp-bridge": "./index.mjs" }
+}

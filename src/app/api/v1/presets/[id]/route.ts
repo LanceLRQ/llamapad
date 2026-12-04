@@ -31,7 +31,7 @@ export async function PATCH(
   req: Request,
   ctx: { params: Promise<{ id: string }> },
 ): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "tune" });
   if (auth instanceof Response) return auth;
 
   const id = parseId((await ctx.params).id);
@@ -60,7 +60,7 @@ export async function DELETE(
   req: Request,
   ctx: { params: Promise<{ id: string }> },
 ): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "tune" });
   if (auth instanceof Response) return auth;
 
   const id = parseId((await ctx.params).id);

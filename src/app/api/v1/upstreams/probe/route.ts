@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
  * 没有流量时靠这一下才有机会被发现已恢复。结果从 GET /api/v1/upstreams 读。
  */
 export async function POST(req: Request): Promise<Response> {
-  const auth = await requireAuth(req, getDb());
+  const auth = await requireAuth(req, getDb(), { requiredScope: "ops" });
   if (auth instanceof Response) return auth;
 
   const monitor = getUpstreamMonitor();
